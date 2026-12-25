@@ -368,3 +368,54 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   ).toHaveValue("5");
   await buyer.close();
 });
+
+test("recover a verified account and revoke previous sessions", async ({
+  page,
+  browser,
+}) => {
+  const email = "reset@example.com";
+  await page.goto("/");
+  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByText("Create account").click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill("first-password");
+  await page.getByText("Register", { exact: true }).click();
+  await verify(page);
+  const other = await browser.newPage();
+  await other.goto("/");
+  await other.getByLabel("Account", { exact: true }).click();
+  await other.getByText("Forgot password?").click();
+  await other.getByLabel("Email", { exact: true }).fill(email);
+  await other.getByText("Send reset code").click();
+  await expect(other.getByLabel("Reset code", { exact: true })).toBeVisible();
+  const path = ".data/mail-" + process.env.VISTORA_RUN + ".json";
+  await expect
+    .poll(() => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        return "";
+      }
+    })
+    .toContain("Password reset code");
+  const code = JSON.parse(readFileSync(path, "utf8")).text.match(
+    /[a-f0-9]{32}/,
+  )[0];
+  unlinkSync(path);
+  await other.getByLabel("Reset code", { exact: true }).fill(code);
+  await other.getByLabel("New password").fill("second-password");
+  await other.getByText("Update password").click();
+  await expect(other.getByText(/Password updated/)).toBeVisible();
+  await page.reload();
+  await page.getByLabel("Account", { exact: true }).click();
+  await expect(page.getByText("Sign in", { exact: true })).toBeVisible();
+  await other.getByText("Back to sign in").click();
+  await other.getByLabel("Email", { exact: true }).fill(email);
+  await other.getByLabel("Password", { exact: true }).fill("first-password");
+  await other.getByText("Sign in", { exact: true }).click();
+  await expect(other.getByText("Incorrect email or password.")).toBeVisible();
+  await other.getByLabel("Password", { exact: true }).fill("second-password");
+  await other.getByText("Sign in", { exact: true }).click();
+  await expect(other.getByText(email)).toBeVisible();
+  await other.close();
+});

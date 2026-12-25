@@ -32,3 +32,7 @@ Set SMTP_HOST, SMTP_USER, SMTP_PASSWORD and SMTP_FROM in .env.local. Use a sende
 Sign in, open Account and select Verify email. Enter the six-digit code in the same browser session within ten minutes. Each code allows five attempts. Requests are limited to one per minute per account. Verification signs out other sessions for that account.
 
 Customer shopping works without email delivery. Seller and reviewer tools require a verified account. Playwright uses an isolated local test inbox. Never enable VISTORA_TEST on a deployed server.
+
+## Password recovery
+
+Open Account > Forgot password and enter the verified email address. Paste the single-use code from the email and choose a new password. Codes expire after 15 minutes. A successful reset signs out all sessions and clears pending verification codes. Recovery uses the SMTP settings above.

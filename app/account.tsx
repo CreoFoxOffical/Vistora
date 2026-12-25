@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { sendCode, confirmCode, verifiedCustomer } from "./orders";
 import { useState } from "react";
-import { authenticate, signOut } from "./orders";
+import { requestReset, resetPassword, authenticate, signOut } from "./orders";
 export function Account({
   email,
   changed,
@@ -12,6 +12,16 @@ export function Account({
   const [register, setRegister] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [recover, setRecover] = useState(false);
+  if (recover && !email)
+    return (
+      <Recovery
+        back={() => {
+          setRecover(false);
+          setError("");
+        }}
+      />
+    );
   if (email)
     return (
       <>
@@ -67,6 +77,11 @@ export function Account({
           required
         />
       </label>
+      {!register && (
+        <button type="button" disabled={busy} onClick={() => setRecover(true)}>
+          Forgot password?
+        </button>
+      )}
       {register && (
         <p>
           Use at least 10 characters. Guest orders and your bag will transfer to
@@ -155,5 +170,103 @@ function Verification({ changed }: { changed: () => Promise<void> }) {
         {status === "sent" ? "Resend code" : "Verify email"}
       </button>
     </div>
+  );
+}
+
+function Recovery({ back }: { back: () => void }) {
+  const [step, setStep] = useState("request");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [email, setEmail] = useState("");
+  return (
+    <form
+      className="checkout"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const data = new FormData(e.currentTarget);
+        setBusy(true);
+        try {
+          if (step === "request") {
+            const error = await requestReset(email);
+            setMessage(
+              error ||
+                "If this email is verified, a reset code will arrive shortly. It expires in 15 minutes.",
+            );
+            if (!error) setStep("reset");
+          } else {
+            const error = await resetPassword(data);
+            setMessage(
+              error || "Password updated. Sign in again on each device.",
+            );
+            if (!error) setStep("done");
+          }
+        } catch {
+          setMessage("Unable to complete the request. Please retry.");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <h3>Reset password</h3>
+      {step !== "done" && (
+        <label>
+          Email
+          <input
+            type="email"
+            autoComplete="email"
+            name="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            readOnly={step === "reset"}
+          />
+        </label>
+      )}
+      {message && <p role="status">{message}</p>}
+      {step === "reset" && (
+        <>
+          <label>
+            Reset code
+            <input
+              name="code"
+              autoComplete="one-time-code"
+              required
+              maxLength={32}
+            />
+          </label>
+          <label>
+            New password
+            <input
+              name="password"
+              autoComplete="new-password"
+              type="password"
+              minLength={10}
+              required
+            />
+          </label>
+        </>
+      )}
+      {step !== "done" && (
+        <button disabled={busy} className="primary">
+          {step === "request" ? "Send reset code" : "Update password"}
+        </button>
+      )}
+      {step === "reset" && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setStep("request");
+            setMessage("");
+          }}
+        >
+          Try another email or resend
+        </button>
+      )}
+      <button type="button" disabled={busy} onClick={back}>
+        Back to sign in
+      </button>
+    </form>
   );
 }

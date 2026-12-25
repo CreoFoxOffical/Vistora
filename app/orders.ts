@@ -1,5 +1,6 @@
 "use server";
-import { randomInt } from "node:crypto";
+import { after } from "next/server";
+import { randomInt, randomBytes, createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { createTransport } from "nodemailer";
 import sharp from "sharp";
@@ -41,6 +42,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY,listing INTEGER,reviewer TEXT,product TEXT,status TEXT,note TEXT,created TEXT);
  CREATE TABLE IF NOT EXISTS customers(email TEXT PRIMARY KEY,password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT NOT NULL, expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS resets(email TEXT PRIMARY KEY,digest TEXT,expires INTEGER);
  CREATE TABLE IF NOT EXISTS attempts(email TEXT PRIMARY KEY,tries INTEGER,untilTime INTEGER)`);
   }
   return database;
@@ -75,6 +77,7 @@ export async function authenticate(data: FormData) {
     .get(email, now + 600000);
   if (Number(attempt?.tries) > 10)
     return "Too many attempts. Try again in ten minutes.";
+  let checkedPassword = "";
   if (data.get("mode") === "register") {
     const digest = await hash(password, 12);
     if (
@@ -89,12 +92,20 @@ export async function authenticate(data: FormData) {
       .get(email);
     if (!row || !(await compare(password, String(row.password))))
       return "Incorrect email or password.";
+    checkedPassword = String(row.password);
   }
   const jar = await cookies();
   const token = crypto.randomUUID();
   const guest = jar.get("vistoraGuest")?.value;
   store.exec("BEGIN IMMEDIATE");
   try {
+    if (
+      checkedPassword &&
+      !store
+        .prepare("SELECT 1 FROM customers WHERE email=? AND password=?")
+        .get(email, checkedPassword)
+    )
+      throw Error("Password changed");
     store
       .prepare("DELETE FROM sessions WHERE expires<=? OR token=?")
       .run(now, jar.get("vistoraSession")?.value ?? "");
@@ -822,10 +833,7 @@ export async function sendCode() {
   const email = await currentCustomer();
   const token = (await cookies()).get("vistoraSession")?.value;
   if (!email || !token) return "Sign in again.";
-  const test = process.env.VISTORA_TEST === "1";
-  const { SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
-  if (!test && (!SMTP_HOST || !SMTP_USER || !SMTP_PASSWORD || !SMTP_FROM))
-    return "Email delivery has not been configured.";
+  if (!mailReady()) return "Email delivery has not been configured.";
   const code = String(randomInt(100000, 1000000));
   const digest = await hash(code, 10);
   const now = Date.now();
@@ -836,38 +844,54 @@ export async function sendCode() {
     .run(email, token, digest, now + 600000, now + 540000);
   if (!saved.changes) return "Wait a minute before requesting another code.";
   try {
-    const mail = {
-      from: SMTP_FROM || "store@example.com",
-      to: email,
-      subject: "Verify your Vistora email",
-      text:
-        "Your Vistora verification code is " +
+    await deliver(
+      email,
+      "Verify your Vistora email",
+      "Your Vistora verification code is " +
         code +
         ". It expires in 10 minutes. Enter it only in the browser where you requested it.",
-    };
-    if (test) {
-      const result = await createTransport({ jsonTransport: true }).sendMail(
-        mail,
-      );
-      writeFileSync(
-        ".data/mail-" + process.env.VISTORA_RUN + ".json",
-        result.message,
-      );
-    } else {
-      await createTransport({
-        host: SMTP_HOST,
-        port: 465,
-        secure: true,
-        auth: { user: SMTP_USER, pass: SMTP_PASSWORD },
-        connectionTimeout: 10000,
-      }).sendMail(mail);
-    }
+    );
     return "";
   } catch {
     db()
       .prepare("DELETE FROM codes WHERE email=? AND digest=?")
       .run(email, digest);
     return "Unable to send email. Please retry.";
+  }
+}
+
+function mailReady() {
+  const { SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
+  return (
+    process.env.VISTORA_TEST === "1" ||
+    Boolean(SMTP_HOST && SMTP_USER && SMTP_PASSWORD && SMTP_FROM)
+  );
+}
+async function deliver(email: string, subject: string, text: string) {
+  const { SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
+  const test = process.env.VISTORA_TEST === "1";
+  const mail = {
+    from: SMTP_FROM || "store@example.com",
+    to: { name: "", address: email },
+    subject,
+    text,
+  };
+  if (test) {
+    const result = await createTransport({ jsonTransport: true }).sendMail(
+      mail,
+    );
+    writeFileSync(
+      ".data/mail-" + process.env.VISTORA_RUN + ".json",
+      result.message,
+    );
+  } else {
+    await createTransport({
+      host: SMTP_HOST,
+      port: 465,
+      secure: true,
+      auth: { user: SMTP_USER, pass: SMTP_PASSWORD },
+      connectionTimeout: 10000,
+    }).sendMail(mail);
   }
 }
 export async function confirmCode(code: string) {
@@ -895,5 +919,74 @@ export async function confirmCode(code: string) {
       .prepare("DELETE FROM sessions WHERE email=? AND token<>?")
       .run(email, token);
     return true;
+  });
+}
+
+function resetDigest(code: string) {
+  return createHash("sha256").update(code).digest("hex");
+}
+export async function requestReset(input: string) {
+  if (!mailReady()) return "Email delivery has not been configured.";
+  const email = String(input).trim().toLowerCase();
+  if (email.length > 254 || !/^\S+@\S+\.\S+$/.test(email))
+    return "Check your email address.";
+  after(async () => {
+    const now = Date.now();
+    const code = randomBytes(16).toString("hex");
+    const digest = resetDigest(code);
+    const saved = db()
+      .prepare(
+        `INSERT INTO resets SELECT email,?,? FROM verified WHERE email=?
+ ON CONFLICT(email) DO UPDATE SET digest=excluded.digest,expires=excluded.expires WHERE resets.expires<=?`,
+      )
+      .run(digest, now + 900000, email, now + 840000);
+    if (!saved.changes) return;
+    try {
+      await deliver(
+        email,
+        "Reset your Vistora password",
+        "Password reset code: " +
+          code +
+          ". It expires in 15 minutes. If you did not request a reset, ignore this email.",
+      );
+    } catch {
+      db()
+        .prepare("DELETE FROM resets WHERE email=? AND digest=?")
+        .run(email, digest);
+    }
+  });
+  return "";
+}
+export async function resetPassword(data: FormData) {
+  const email = String(data.get("email")).trim().toLowerCase();
+  const password = String(data.get("password"));
+  const code = String(data.get("code")).trim();
+  if (password.length < 10 || Buffer.byteLength(password) > 72)
+    return "Use at least 10 characters and at most 72 bytes.";
+  const invalid = "Invalid or expired reset code.";
+  if (!/^[a-f0-9]{32}$/.test(code) || email.length > 254) return invalid;
+  const digest = resetDigest(code);
+  if (
+    !db()
+      .prepare("SELECT 1 FROM resets WHERE email=? AND digest=? AND expires>?")
+      .get(email, digest, Date.now())
+  )
+    return invalid;
+  const passwordHash = await hash(password, 12);
+  return transaction(() => {
+    if (
+      !db()
+        .prepare("DELETE FROM resets WHERE email=? AND digest=? AND expires>?")
+        .run(email, digest, Date.now()).changes
+    )
+      return invalid;
+    db()
+      .prepare("UPDATE customers SET password=? WHERE email=?")
+      .run(passwordHash, email);
+    for (const table of ["sessions", "attempts", "codes"])
+      db()
+        .prepare("DELETE FROM " + table + " WHERE email=?")
+        .run(email);
+    return "";
   });
 }
