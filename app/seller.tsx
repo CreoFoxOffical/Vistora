@@ -321,6 +321,16 @@ function Fulfillment({ reference }: { reference: string }) {
             </a>
           )}
           {order.stage >= 0 && order.stage < 3 && (
+            <a
+              className="block text-blue-700 underline"
+              href={"/shipping-label/" + order.id}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              View shipping label
+            </a>
+          )}
+          {order.stage >= 0 && order.stage < 3 && (
             <form
               className="checkout"
               onSubmit={async (e) => {

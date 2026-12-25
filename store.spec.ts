@@ -374,10 +374,19 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(slip.getByText(/Smart Watch/)).toBeVisible();
   await expect(slip.locator("address")).toContainText("Demo street");
   await expect(slip.locator("address")).toContainText("123456");
+  const labelPopup = page.waitForEvent("popup");
+  await page.getByText("View shipping label").click();
+  const labelPage = await labelPopup;
+  await expect(labelPage.locator("address")).toContainText("Demo street");
+  await expect(labelPage.locator("address")).toContainText("123456");
+  await expect(labelPage.locator("main")).not.toContainText("Smart Watch");
+  await labelPage.emulateMedia({ media: "print" });
+  await expect(labelPage.getByText("Print or save PDF")).toBeHidden();
   const slipUrl = slip.url();
   await slip.close();
   const visitor = await browser.newPage();
   expect((await visitor.goto(slipUrl))?.status()).toBe(404);
+  expect((await visitor.goto(labelPage.url()))?.status()).toBe(404);
   await visitor.close();
   await page.getByText("Mark packed").click();
   await expect(page.getByLabel("Tracking reference")).toBeVisible();
@@ -410,11 +419,15 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(buyer.getByText(/Shipped.*DEMO-451/)).toBeVisible();
   await expect(buyer.getByText("Cancel order", { exact: true })).toHaveCount(0);
   const shipped = await page.context().newPage();
+  await labelPage.reload();
+  await expect(labelPage.getByText(/Tracking DEMO-451/)).toBeVisible();
   await shipped.goto(slipUrl);
   await expect(shipped.getByText(/DEMO-451/)).toBeVisible();
   await page.getByText("Mark delivered").click();
   await expect(page.getByText("View packing slip")).toHaveCount(0);
   expect((await shipped.reload())?.status()).toBe(404);
+  expect((await labelPage.reload())?.status()).toBe(404);
+  await labelPage.close();
   await shipped.close();
   await expect(
     page.locator("section p").filter({ hasText: /Delivered/ }),
@@ -811,6 +824,11 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   expect(otherSales.trim().split("\n")).toHaveLength(1);
   expect((await second.goto(slipUrl))?.status()).toBe(404);
   expect((await second.goto(activeSlip!))?.status()).toBe(404);
+  expect(
+    (
+      await second.goto(activeSlip!.replace("packing-slip", "shipping-label"))
+    )?.status(),
+  ).toBe(404);
   await second.close();
 
   await page.getByText("Questions", { exact: true }).click();
