@@ -338,7 +338,9 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByText("Seller center").click();
   await expect(item.locator('[name="stock"]')).toHaveValue("3");
   await page.getByText("Sales orders").click();
-  await expect(page.getByText(/Cancelled/)).toBeVisible();
+  await expect(
+    page.locator("section p").filter({ hasText: /Cancelled/ }),
+  ).toBeVisible();
   await buyer.reload();
   await expect(buyer.locator("article").first()).toContainText("2,121");
   await buyer.locator("article .card").first().click();
@@ -371,12 +373,29 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByLabel("Tracking reference").fill("DEMO-451");
   await page.getByText("Mark shipped").click();
   await expect(page.getByText("Mark delivered")).toBeVisible();
+  const salesSearch = page.getByLabel("Search sales orders");
+  const stageFilter = page.getByLabel("Fulfillment stage");
+  await salesSearch.fill("demo-451");
+  await stageFilter.selectOption("Shipped");
+  await expect(page.getByText("1 of 2 orders")).toBeVisible();
+  const ref = await page.getByRole("heading", { name: /Order #/ }).innerText();
+  await salesSearch.fill(ref.slice(ref.indexOf("#")));
+  await expect(page.getByText("Tracking DEMO-451")).toBeVisible();
+  await stageFilter.selectOption("Cancelled");
+  await expect(page.getByText("No matching sales orders.")).toBeVisible();
+  await salesSearch.fill("smart watch");
+  await expect(page.getByText("1 of 2 orders")).toBeVisible();
+  await page.getByText("Clear sales filters").click();
+  await expect(page.getByText("2 of 2 orders")).toBeVisible();
+
   await buyer.getByText("Cancel order", { exact: true }).click();
   await buyer.getByText("Confirm cancellation").click();
   await expect(buyer.getByText(/Shipped.*DEMO-451/)).toBeVisible();
   await expect(buyer.getByText("Cancel order", { exact: true })).toHaveCount(0);
   await page.getByText("Mark delivered").click();
-  await expect(page.getByText(/Delivered/)).toBeVisible();
+  await expect(
+    page.locator("section p").filter({ hasText: /Delivered/ }),
+  ).toBeVisible();
   await buyer.reload();
   await buyer.getByLabel("Account", { exact: true }).click();
   await buyer.getByText("My orders").click();

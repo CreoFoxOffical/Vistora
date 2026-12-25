@@ -156,6 +156,8 @@ export function Seller({
 }
 
 function Fulfillment() {
+  const [query, setQuery] = useState("");
+  const [stage, setStage] = useState("All stages");
   const [orders, setOrders] =
     useState<Awaited<ReturnType<typeof sellerOrders>>>();
   const [message, setMessage] = useState("");
@@ -170,6 +172,16 @@ function Fulfillment() {
   useEffect(() => {
     reload();
   }, []);
+  const term = query.trim().toLowerCase().replace(/^#/, "");
+  const visible = orders?.filter((order) => {
+    const status = order.stage < 0 ? "Cancelled" : deliveryStages[order.stage];
+    return (
+      (stage === "All stages" || stage === status) &&
+      (order.id.toLowerCase().startsWith(term) ||
+        order.tracking.toLowerCase().includes(term) ||
+        order.items.some((item) => item.toLowerCase().includes(term)))
+    );
+  });
   return (
     <>
       <button disabled={busy} onClick={reload}>
@@ -177,7 +189,51 @@ function Fulfillment() {
       </button>
       <p role="status">{message}</p>
       {orders?.length === 0 && <p>No sales yet.</p>}
-      {orders?.map((order) => (
+      {orders && orders.length > 0 && (
+        <>
+          <label>
+            Search sales orders
+            <input
+              className="w-full rounded-lg border p-2 mt-2"
+              type="search"
+              disabled={busy}
+              placeholder="Order number, tracking or product"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <div className="flex flex-wrap gap-3">
+            <select
+              aria-label="Fulfillment stage"
+              disabled={busy}
+              className="border p-2 rounded-lg"
+              value={stage}
+              onChange={(e) => setStage(e.target.value)}
+            >
+              {["All stages", ...deliveryStages, "Cancelled"].map((label) => (
+                <option key={label}>{label}</option>
+              ))}
+            </select>
+            {(stage !== "All stages" || query) && (
+              <button
+                disabled={busy}
+                onClick={() => {
+                  setQuery("");
+                  setStage("All stages");
+                }}
+              >
+                Clear sales filters
+              </button>
+            )}
+          </div>
+          <p aria-live="polite">
+            {visible?.length
+              ? visible.length + " of " + orders.length + " orders"
+              : "No matching sales orders."}
+          </p>
+        </>
+      )}
+      {visible?.map((order) => (
         <section key={order.id} className="border-t pt-4 space-y-2">
           <h3>Order #{order.id.slice(0, 8)}</h3>
           <p>
