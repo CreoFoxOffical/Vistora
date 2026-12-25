@@ -1,3 +1,4 @@
+import { SellerReviews } from "./reviews";
 import { Questions } from "./questions";
 import { InventoryPanel } from "./inventory";
 import { ReturnPanel } from "./returns";
@@ -36,6 +37,7 @@ export function Seller({
           "Coupons",
           "Stock",
           "Questions",
+          "Reviews",
         ].map((label) => (
           <button
             key={label}
@@ -47,7 +49,9 @@ export function Seller({
           </button>
         ))}
       </div>
-      {tab === "Questions" ? (
+      {tab === "Reviews" ? (
+        <SellerReviews />
+      ) : tab === "Questions" ? (
         <Questions />
       ) : tab === "Stock" ? (
         <InventoryPanel

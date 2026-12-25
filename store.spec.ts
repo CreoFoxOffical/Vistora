@@ -303,6 +303,22 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(
     reader.getByText("Comfortable watch with a clear dial"),
   ).toBeVisible();
+  await page.getByText("Reviews", { exact: true }).click();
+  await expect(
+    page.getByText("Comfortable watch with a clear dial"),
+  ).toBeVisible();
+  await page
+    .getByLabel("Public response")
+    .fill("Thank you for reviewing the watch.");
+  await page.getByText("Publish response").click();
+  await expect(page.getByText("Response published.")).toBeVisible();
+  await expect(page.getByText("Publish response")).toHaveCount(0);
+  await reader.reload();
+  await expect(
+    reader.getByText("Thank you for reviewing the watch."),
+  ).toBeVisible();
+  await expect(reader.getByText("seller@example.com")).toHaveCount(0);
+  await page.getByText("Sales orders").click();
   await reader.close();
   await buyer.getByText("Request return").click();
   await buyer.getByLabel("Reason for return").fill("Damaged strap");
@@ -548,6 +564,8 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await second.getByText("Questions", { exact: true }).click();
   await expect(second.getByText("No questions yet.")).toBeVisible();
   await expect(second.getByText("Publish answer")).toHaveCount(0);
+  await second.getByText("Reviews", { exact: true }).click();
+  await expect(second.getByText("No customer reviews yet.")).toBeVisible();
   await second.close();
 
   await page.getByText("Questions", { exact: true }).click();

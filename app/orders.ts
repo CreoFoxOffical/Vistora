@@ -34,6 +34,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
  CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY,sku INTEGER,buyer TEXT,body TEXT,answer TEXT,responder TEXT,UNIQUE(sku,buyer,body));
  CREATE INDEX IF NOT EXISTS questionsByProduct ON questions(sku,id);
+ CREATE TABLE IF NOT EXISTS reviewReplies(orderId TEXT,sku INTEGER,seller TEXT,reply TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,orderId TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,seen INTEGER DEFAULT 0);
@@ -700,10 +701,14 @@ export async function postReview(
 export async function productReviews(sku: number) {
   return db()
     .prepare(
-      "SELECT rating,body FROM reviews WHERE sku=? ORDER BY rowid DESC LIMIT 50",
+      "SELECT rating,body,reply FROM reviews r LEFT JOIN reviewReplies USING(orderId,sku) WHERE sku=? ORDER BY r.rowid DESC LIMIT 50",
     )
     .all(sku)
-    .map((row) => ({ rating: Number(row.rating), body: String(row.body) }));
+    .map((row) => ({
+      rating: Number(row.rating),
+      body: String(row.body),
+      reply: String(row.reply ?? ""),
+    }));
 }
 
 function catalogItems() {
@@ -1453,4 +1458,41 @@ export async function answerProduct(id: number, body: string) {
   return result.changes
     ? ""
     : "This question has been answered or is unavailable.";
+}
+
+export async function sellerReviews() {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  const items = catalogItems();
+  return db()
+    .prepare(
+      `SELECT r.rowid AS id,r.sku,r.rating,r.body,reply FROM reviews r JOIN allocations a USING(orderId,sku)
+ LEFT JOIN reviewReplies USING(orderId,sku) WHERE a.seller=? ORDER BY reply IS NULL DESC,r.rowid DESC`,
+    )
+    .all(seller)
+    .map((row) => ({
+      id: Number(row.id),
+      name: items[Number(row.sku)].name,
+      rating: Number(row.rating),
+      body: String(row.body),
+      reply: String(row.reply ?? ""),
+    }));
+}
+export async function replyToReview(id: number, reply: string) {
+  const seller = await sellerEmail();
+  if (
+    !seller ||
+    !Number.isSafeInteger(id) ||
+    typeof reply !== "string" ||
+    !reply.trim() ||
+    reply.length > 600
+  )
+    return false;
+  return (
+    db()
+      .prepare(
+        `INSERT OR IGNORE INTO reviewReplies SELECT r.orderId,r.sku,a.seller,? FROM reviews r JOIN allocations a USING(orderId,sku) WHERE r.rowid=? AND a.seller=?`,
+      )
+      .run(reply.trim(), id, seller).changes === 1
+  );
 }

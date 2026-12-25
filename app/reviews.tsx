@@ -1,3 +1,4 @@
+import { sellerReviews, replyToReview } from "./orders";
 import { useState, useEffect } from "react";
 import { postReview, productReviews } from "./orders";
 
@@ -104,9 +105,97 @@ export function ProductReviews({ sku }: { sku: number }) {
           <div key={index} className="space-y-1">
             <b>{review.rating} / 5 · Verified purchase</b>
             <p className="break-words">{review.body}</p>
+            {review.reply && (
+              <div className="border-l-2 border-blue-600 pl-3">
+                <b>Seller response</b>
+                <p className="break-words">{review.reply}</p>
+              </div>
+            )}
           </div>
         ))
       )}
     </section>
+  );
+}
+
+export function SellerReviews() {
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof sellerReviews>>>();
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function reload() {
+    try {
+      setRows(await sellerReviews());
+    } catch {
+      setMessage("Unable to load reviews.");
+    }
+  }
+  useEffect(() => {
+    reload();
+  }, []);
+  return (
+    <>
+      <button disabled={busy} onClick={reload}>
+        Refresh reviews
+      </button>
+      <p role="status">{message}</p>
+      {rows?.length === 0 && <p>No customer reviews yet.</p>}
+      {rows?.map((row) => (
+        <section key={row.id} className="space-y-3 border-t pt-3 break-words">
+          <h3>{row.name}</h3>
+          <b>{row.rating} / 5</b>
+          <p>{row.body}</p>
+          {row.reply ? (
+            <div>
+              <b>Your response</b>
+              <p>{row.reply}</p>
+            </div>
+          ) : (
+            <form
+              className="checkout"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (busy) return;
+                setBusy(true);
+                try {
+                  const ok = await replyToReview(
+                    row.id,
+                    String(new FormData(e.currentTarget).get("reply")),
+                  );
+                  setMessage(
+                    ok
+                      ? "Response published."
+                      : "Check your response or refresh the review.",
+                  );
+                  await reload();
+                } catch {
+                  setMessage(
+                    "Refresh reviews to check whether your response was published.",
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <label>
+                Public response
+                <textarea
+                  name="reply"
+                  className="block w-full p-2 border rounded"
+                  required
+                  maxLength={600}
+                />
+              </label>
+              <p>
+                Responses are public and final. Keep order and contact details
+                private.
+              </p>
+              <button className="primary" disabled={busy}>
+                Publish response
+              </button>
+            </form>
+          )}
+        </section>
+      ))}
+    </>
   );
 }
