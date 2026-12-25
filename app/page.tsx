@@ -1,0 +1,434 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import {
+  Search,
+  Heart,
+  ShoppingBag,
+  UserRound,
+  LayoutGrid,
+  ChevronDown,
+  ArrowRight,
+  ArrowLeft,
+  Star,
+  X,
+  Minus,
+  Plus,
+} from "lucide-react";
+
+const products = [
+  {
+    name: "Smart Watch",
+    category: "Electronics",
+    price: 2499,
+    rating: 4.5,
+    reviews: 128,
+    description:
+      "A midnight black watch with a flexible band and a clean analog display.",
+  },
+  {
+    name: "Everyday Sneakers",
+    category: "Fashion",
+    price: 1899,
+    rating: 4.3,
+    reviews: 246,
+    description: "Soft neutral layers and breathable mesh for everyday walks.",
+  },
+  {
+    name: "Ceramic Table Lamp",
+    category: "Home & Living",
+    price: 1499,
+    rating: 4.7,
+    reviews: 92,
+    description: "A warm mushroom silhouette for your desk or bedside table.",
+  },
+  {
+    name: "Classic Backpack",
+    category: "Accessories",
+    price: 1299,
+    rating: 4.6,
+    reviews: 183,
+    description:
+      "Sage green canvas with contrast tabs and a roomy front pocket.",
+  },
+  {
+    name: "Wireless Headphones",
+    category: "Electronics",
+    price: 4999,
+    rating: 4.8,
+    reviews: 321,
+    description:
+      "Over-ear headphones with padded cushions and a brushed silver finish.",
+  },
+];
+const categories = [
+  "All categories",
+  ...new Set(products.map((p) => p.category)),
+];
+const slides = [
+  [
+    "The tech edit",
+    "Upgrade your everyday.",
+    "Discover thoughtfully designed essentials.",
+    "Electronics",
+    4,
+  ],
+  [
+    "The style edit",
+    "Step into comfort.",
+    "Explore laid-back styles for daily wear.",
+    "Fashion",
+    1,
+  ],
+  [
+    "The home edit",
+    "Light up your space.",
+    "Find warm touches for every room.",
+    "Home & Living",
+    2,
+  ],
+] as const;
+const money = (value: number) => "₹" + value.toLocaleString("en-IN");
+type Bag = Record<number, number>;
+
+export default function Store() {
+  const [slide, setSlide] = useState(0);
+  const [section, setSection] = useState("Trending now");
+  const [query, setQuery] = useState("");
+  const [menu, setMenu] = useState(false);
+  const [panel, setPanel] = useState("");
+  const [active, setActive] = useState(0);
+  const [saved, setSaved] = useState<number[]>([]);
+  const [bag, setBag] = useState<Bag>({});
+  const [ready, setReady] = useState(false);
+  const [sort, setSort] = useState("Featured");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const listing = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const data = localStorage.getItem("vistora-v1");
+    if (data) {
+      const state = JSON.parse(data);
+      setSaved(state.saved);
+      setBag(state.bag);
+    }
+    setReady(true);
+  }, []);
+  useEffect(() => {
+    if (ready)
+      localStorage.setItem("vistora-v1", JSON.stringify({ saved, bag }));
+  }, [ready, saved, bag]);
+  function open(name: string) {
+    setMenu(false);
+    setPanel(name);
+    dialog.current?.showModal();
+  }
+  function browse(name: string) {
+    setSection(name);
+    setMenu(false);
+    setQuery("");
+    dialog.current?.close();
+    requestAnimationFrame(() =>
+      listing.current?.scrollIntoView({ behavior: "smooth" }),
+    );
+  }
+  function change(id: number, delta: number) {
+    setBag((old) => ({ ...old, [id]: Math.max(0, (old[id] || 0) + delta) }));
+  }
+  function favorite(id: number) {
+    const liked = saved.includes(id);
+    return (
+      <button
+        className="favorite"
+        aria-label={"Save " + products[id].name}
+        aria-pressed={liked}
+        onClick={() =>
+          setSaved(liked ? saved.filter((i) => i !== id) : [...saved, id])
+        }
+      >
+        <Heart size={18} fill={liked ? "currentColor" : "none"} />
+      </button>
+    );
+  }
+  const [label, title, subtitle, category, photo] = slides[slide];
+  const product = products[active];
+  const count = Object.values(bag).reduce((sum, n) => sum + n, 0);
+  const results = products
+    .map((p, id) => ({ ...p, id }))
+    .filter((p) => {
+      if (query.trim())
+        return (p.name + " " + p.category)
+          .toLowerCase()
+          .includes(query.trim().toLowerCase());
+      if (section === "Trending now") return p.id < 4;
+      if (section === "Wishlist") return saved.includes(p.id);
+      return section === categories[0] || section === p.category;
+    });
+  if (sort === "Lowest price") results.sort((a, b) => a.price - b.price);
+  if (sort === "Highest rated") results.sort((a, b) => b.rating - a.rating);
+  return (
+    <>
+      <header
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setMenu(false);
+        }}
+      >
+        <div className="wrap bar">
+          <button
+            className="brand"
+            onClick={() => {
+              browse("Trending now");
+              window.scrollTo(0, 0);
+            }}
+          >
+            <i />
+            Vistora
+          </button>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              listing.current?.scrollIntoView();
+            }}
+          >
+            <Search size={21} />
+            <input
+              aria-label="Search products"
+              placeholder="Search for products, brands and more"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setMenu(false);
+              }}
+            />
+            {query && (
+              <button aria-label="Clear search">
+                <X onClick={() => setQuery("")} />
+              </button>
+            )}
+          </form>
+          <button aria-label="Account" onClick={() => open("Account")}>
+            <UserRound />
+          </button>
+          <button aria-label="Wishlist" onClick={() => browse("Wishlist")}>
+            <Heart fill={saved.length ? "#152238" : "none"} />
+          </button>
+          <button
+            aria-label="Shopping bag"
+            onClick={() => open("Shopping bag")}
+          >
+            <ShoppingBag />
+            <sup>{count}</sup>
+          </button>
+        </div>
+        <nav className="wrap">
+          <button aria-expanded={menu} onClick={() => setMenu(!menu)}>
+            <LayoutGrid size={18} />
+            All Categories
+            <ChevronDown size={16} />
+          </button>
+          {categories.slice(1).map((c) => (
+            <button key={c} onClick={() => browse(c)}>
+              {c}
+            </button>
+          ))}
+          <button onClick={() => browse("Trending now")}>Trending</button>
+        </nav>
+        {menu && (
+          <aside>
+            {categories.map((c) => (
+              <button key={c} onClick={() => browse(c)}>
+                {c}
+              </button>
+            ))}
+          </aside>
+        )}
+      </header>
+      <main className="wrap" onClick={() => setMenu(false)}>
+        {!query.trim() && section === "Trending now" && (
+          <section className={"hero slide" + slide}>
+            <img
+              src={photo === 4 ? "/hero.webp" : "/" + photo + ".webp"}
+              alt={products[photo].name}
+            />
+            <small>{label}</small>
+            <h1>{title}</h1>
+            <p>{subtitle}</p>
+            <button className="primary" onClick={() => browse(category)}>
+              Explore collection <ArrowRight size={18} />
+            </button>
+            <div className="dots">
+              {slides.map(([name], i) => (
+                <button
+                  aria-label={name}
+                  aria-current={i === slide}
+                  key={name}
+                  onClick={() => setSlide(i)}
+                />
+              ))}
+            </div>
+            <div className="arrows">
+              {[-1, 1].map((d) => (
+                <button
+                  key={d}
+                  aria-label={d === 1 ? "Next slide" : "Previous slide"}
+                  onClick={() =>
+                    setSlide((slide + d + slides.length) % slides.length)
+                  }
+                >
+                  {d === 1 ? <ArrowRight size={18} /> : <ArrowLeft size={18} />}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        <section ref={listing}>
+          <div className="heading">
+            <h2>{query.trim() ? "Search results" : section}</h2>
+            {section === "Trending now" && !query.trim() ? (
+              <button onClick={() => browse(categories[0])}>
+                View all <ArrowRight size={17} />
+              </button>
+            ) : (
+              <select
+                aria-label="Sort products"
+                value={sort}
+                onChange={(e) => setSort(e.target.value)}
+              >
+                {["Featured", "Lowest price", "Highest rated"].map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            )}
+          </div>
+          {!results.length && (
+            <p>
+              {query.trim()
+                ? "No matching products."
+                : "Your wishlist is empty."}
+            </p>
+          )}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
+            {results.map((p) => (
+              <article key={p.id}>
+                {favorite(p.id)}
+                <button
+                  className="card"
+                  onClick={() => {
+                    setActive(p.id);
+                    open("Product details");
+                  }}
+                >
+                  <img alt="" src={"/" + p.id + ".webp"} />
+                  {p.name}
+                  <span>
+                    <Star size={15} fill="orange" stroke="orange" />
+                    {p.rating} ({p.reviews})
+                  </span>
+                  <b>{money(p.price)}</b>
+                </button>
+              </article>
+            ))}
+          </div>
+          {(section !== "Trending now" || query.trim()) && (
+            <button className="mt-8" onClick={() => browse("Trending now")}>
+              <ArrowLeft size={16} /> Back to home
+            </button>
+          )}
+        </section>
+      </main>
+      <dialog
+        ref={dialog}
+        aria-label={panel}
+        onClick={(e) => {
+          if (e.target === dialog.current) dialog.current.close();
+        }}
+      >
+        <div className="space-y-5">
+          <div className="heading">
+            <h2>{panel}</h2>
+            <button aria-label="Close" onClick={() => dialog.current?.close()}>
+              <X />
+            </button>
+          </div>
+          {panel === "Account" && (
+            <>
+              <p>
+                Shopping as a guest. Your saved items and bag are stored in this
+                browser.
+              </p>
+              <button onClick={() => browse("Wishlist")}>
+                Wishlist ({saved.length}) <ArrowRight />
+              </button>
+            </>
+          )}
+          {panel === "Product details" && (
+            <>
+              <img src={"/" + active + ".webp"} alt={product.name} />
+              <h3>
+                {product.name} · {money(product.price)}
+              </h3>
+              <p>{product.description}</p>
+              <div className="flex gap-4">
+                <button
+                  className="primary"
+                  onClick={() => {
+                    change(active, 1);
+                    open("Shopping bag");
+                  }}
+                >
+                  Add to bag <ShoppingBag size={18} />
+                </button>
+                {favorite(active)}
+              </div>
+            </>
+          )}
+          {panel === "Shopping bag" &&
+            (count ? (
+              <>
+                {products.map(
+                  (p, i) =>
+                    bag[i] > 0 && (
+                      <div key={i} className="flex items-center gap-3">
+                        <img width="70" src={"/" + i + ".webp"} alt="" />
+                        <div>
+                          {p.name}
+                          <br />
+                          {money(p.price * bag[i])}
+                        </div>
+                        <button
+                          className="ml-auto"
+                          aria-label={"Decrease " + p.name}
+                          onClick={() => change(i, -1)}
+                        >
+                          <Minus size={16} />
+                        </button>
+                        {bag[i]}
+                        <button
+                          aria-label={"Increase " + p.name}
+                          onClick={() => change(i, 1)}
+                        >
+                          <Plus size={16} />
+                        </button>
+                      </div>
+                    ),
+                )}
+                <h3>
+                  Subtotal{" "}
+                  {money(
+                    products.reduce(
+                      (sum, p, i) => sum + p.price * (bag[i] || 0),
+                      0,
+                    ),
+                  )}
+                </h3>
+                <p>Sample catalog · Checkout unavailable</p>
+              </>
+            ) : (
+              <p>Your bag is empty.</p>
+            ))}
+          <button onClick={() => dialog.current?.close()}>
+            Continue shopping <ArrowRight size={16} />
+          </button>
+        </div>
+      </dialog>
+    </>
+  );
+}
