@@ -24,6 +24,7 @@ import { Account } from "./account";
 import { editShopping, type Edit, type Shopping } from "./catalog";
 import { shoppingSession, updateShopping } from "./orders";
 import { ProductReviews } from "./reviews";
+import { Comparison } from "./comparison";
 import { Checkout, History } from "./checkout";
 const categories = [
   "All categories",
@@ -61,6 +62,16 @@ export default function Store() {
   const [panel, setPanel] = useState("");
   const imageFor = (id: number) =>
     id < initialProducts.length ? "/" + id + ".webp" : "/listing/" + id;
+  const [compared, setCompared] = useState<number[]>([]);
+  function toggleCompare(id: number) {
+    setCompared((old) =>
+      old.includes(id)
+        ? old.filter((item) => item !== id)
+        : old.length < 3
+          ? [...old, id]
+          : old,
+    );
+  }
   const [active, setActive] = useState(0);
   const [saved, setSaved] = useState<number[]>([]);
   const [bag, setBag] = useState<Bag>({});
@@ -350,6 +361,15 @@ export default function Store() {
                     {money(p.price)} {p.stock === 0 && " � Sold out"}
                   </b>
                 </button>
+                <button
+                  className="compare-toggle"
+                  aria-label={"Compare " + p.name}
+                  aria-pressed={compared.includes(p.id)}
+                  disabled={compared.length >= 3 && !compared.includes(p.id)}
+                  onClick={() => toggleCompare(p.id)}
+                >
+                  {compared.includes(p.id) ? "Selected" : "+ Compare"}
+                </button>
               </article>
             ))}
           </div>
@@ -360,7 +380,32 @@ export default function Store() {
           )}
         </section>
       </main>
+      {compared.length > 0 && (
+        <div
+          role="region"
+          aria-label="Selected products"
+          className="compare-tray"
+        >
+          <div>
+            <b>{compared.length} of 3</b>
+            <p>
+              {compared.length === 1
+                ? "Choose another product"
+                : "Ready to compare"}
+            </p>
+          </div>
+          <button onClick={() => setCompared([])}>Clear</button>
+          <button
+            className="primary"
+            disabled={compared.length < 2}
+            onClick={() => open("Compare products")}
+          >
+            Compare now
+          </button>
+        </div>
+      )}
       <dialog
+        className={panel === "Compare products" ? "comparison" : ""}
         ref={dialog}
         aria-label={panel}
         onClick={(e) => {
@@ -374,6 +419,23 @@ export default function Store() {
               <X />
             </button>
           </div>
+          {panel === "Compare products" && (
+            <Comparison
+              ids={compared}
+              products={products}
+              imageFor={imageFor}
+              remove={(id) => {
+                toggleCompare(id);
+                if (compared.length <= 2) dialog.current?.close();
+              }}
+              add={(id) => {
+                change(id, 1);
+                open("Shopping bag");
+              }}
+              bag={bag}
+              ready={ready}
+            />
+          )}
           {panel === "Checkout" && (
             <Checkout
               products={products}

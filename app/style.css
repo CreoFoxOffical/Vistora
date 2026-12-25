@@ -355,3 +355,89 @@ form.checkout {
   border-radius: 8px;
   padding: 8px;
 }
+.compare-toggle {
+  margin-top: 10px;
+  color: #345277;
+  font-size: 14px;
+  padding: 5px 0;
+}
+.compare-toggle[aria-pressed="true"] {
+  color: #1756cf;
+  font-weight: bold;
+}
+.compare-toggle:disabled,
+.compare-tray button:disabled {
+  opacity: 0.5;
+}
+.compare-tray {
+  position: sticky;
+  bottom: 12px;
+  width: min(96%, 510px);
+  margin: 0 auto 12px;
+  padding: 10px 16px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: white;
+  box-shadow: 0 4px 28px #10204728;
+  z-index: 4;
+  font-size: 14px;
+}
+.compare-tray p {
+  font-size: 12px;
+}
+.compare-tray .primary,
+.compare-grid .primary {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 14px;
+}
+dialog.comparison {
+  width: min(96vw, 850px);
+}
+.compare-grid {
+  width: 100%;
+  text-align: left;
+  table-layout: fixed;
+}
+.compare-grid td,
+.compare-grid th {
+  vertical-align: top;
+  padding: 10px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid #ddd;
+}
+.compare-grid small {
+  display: block;
+  color: #546880;
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.compare-grid th button {
+  color: #1756cf;
+  font-size: 13px;
+}
+.compare-grid img {
+  height: 140px;
+}
+@media (max-width: 600px) {
+  .compare-grid td,
+  .compare-grid th {
+    padding: 6px;
+    font-size: 14px;
+  }
+  .compare-grid:has(th:nth-child(3)) {
+    min-width: 460px;
+  }
+  .comparison > div {
+    padding: 14px;
+  }
+  .compare-grid img {
+    height: 95px;
+  }
+  .compare-tray p {
+    display: none;
+  }
+}

@@ -20,7 +20,7 @@ test.use({ channel: "msedge" });
 test("guest shopping", async ({ page, browser }) => {
   await page.goto("/");
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.locator("article").first().getByRole("button").last().click();
+  await page.locator("article .card").first().click();
   await page.getByText("Add to bag").click();
   await page.getByText("Guest checkout").click();
   for (const [name, value] of Object.entries({
@@ -553,4 +553,34 @@ test("recover a verified account and revoke previous sessions", async ({
   await other.getByText("Sign in", { exact: true }).click();
   await expect(other.getByText(email)).toBeVisible();
   await other.close();
+});
+
+test("compare across searches on desktop and mobile", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("article .compare-toggle").first().click();
+  await expect(page.getByText("Compare now")).toBeDisabled();
+  await page.getByLabel("Search products").fill("lamp");
+  await page.locator("article .compare-toggle").click();
+  await page.getByLabel("Search products").fill("");
+  await page.locator("article .compare-toggle").nth(1).click();
+  await expect(page.locator("article .compare-toggle").nth(3)).toBeDisabled();
+  await page.getByText("Compare now").click();
+  await expect(page.locator(".compare-grid th")).toHaveCount(3);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.locator(".compare-grid th button").last().click();
+  await expect(page.locator(".compare-grid th")).toHaveCount(2);
+  await page.getByLabel("Delivery PIN").fill("123456");
+  await expect(page.locator(".compare-grid").getByText(/Express/)).toHaveCount(
+    2,
+  );
+  await page.locator(".compare-grid").getByText("Add to bag").first().click();
+  await expect(
+    page.getByRole("dialog", { name: "Shopping bag" }),
+  ).toBeVisible();
+  await page.getByLabel("Close", { exact: true }).click();
+  await page
+    .getByRole("region", { name: "Selected products" })
+    .getByText("Clear")
+    .click();
+  await expect(page.getByText("Compare now")).toHaveCount(0);
 });
