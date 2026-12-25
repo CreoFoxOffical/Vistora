@@ -28,6 +28,8 @@ function db() {
     );
     database.exec(`CREATE TABLE IF NOT EXISTS orders(
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS supportMessages(id INTEGER PRIMARY KEY,orderId TEXT NOT NULL,author TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,closed INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS supportByOrder ON supportMessages(orderId,id);
  CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY,seller TEXT,name TEXT,category TEXT,description TEXT,image BLOB,price INTEGER,stock INTEGER,status TEXT DEFAULT 'Pending',note TEXT DEFAULT '');
  CREATE TABLE IF NOT EXISTS listings(sku INTEGER PRIMARY KEY,seller TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,description TEXT NOT NULL,image BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS thresholds(seller TEXT,sku INTEGER,level INTEGER NOT NULL,PRIMARY KEY(seller,sku));
@@ -1594,4 +1596,85 @@ export async function salesCsv(days: number) {
     );
   }
   return "\uFEFF" + lines.join("\r\n") + "\r\n";
+}
+
+async function authorizeSupport(id: string, staff: boolean) {
+  if (typeof staff !== "boolean" || typeof id !== "string")
+    throw Error("Invalid request");
+  if (staff) return requireAdmin();
+  const guest = await owner();
+  if (
+    !guest ||
+    !db().prepare("SELECT 1 FROM orders WHERE id=? AND guest=?").get(id, guest)
+  )
+    throw Error("Order unavailable");
+  return "Buyer";
+}
+
+export async function ticketMessages(id: string, staff: boolean) {
+  await authorizeSupport(id, staff);
+  return db()
+    .prepare("SELECT * FROM supportMessages WHERE orderId=? ORDER BY id")
+    .all(id)
+    .map((row) => ({
+      key: Number(row.id),
+      author: row.author === "Buyer" ? "Buyer" : "Support",
+      body: String(row.body),
+      date: String(row.created),
+      closed: Boolean(row.closed),
+    }));
+}
+
+export async function postTicket(
+  id: string,
+  staff: boolean,
+  body: string,
+  close: boolean,
+  previous: number,
+) {
+  const author = await authorizeSupport(id, staff);
+  if (
+    typeof body !== "string" ||
+    !body.trim() ||
+    body.length > 1000 ||
+    typeof close !== "boolean" ||
+    (!staff && close)
+  )
+    return false;
+  return transaction(() => {
+    const last = db()
+      .prepare(
+        "SELECT id,closed FROM supportMessages WHERE orderId=? ORDER BY id DESC LIMIT 1",
+      )
+      .get(id);
+    if (Number(last?.id ?? 0) !== previous || (staff && (!last || last.closed)))
+      return false;
+    db()
+      .prepare(
+        "INSERT INTO supportMessages(orderId,author,body,created,closed) VALUES(?,?,?,?,?)",
+      )
+      .run(id, author, body.trim(), new Date().toISOString(), Number(close));
+    if (staff)
+      notifyBuyer(
+        id,
+        close
+          ? "Support resolved your request."
+          : "Support replied to your request.",
+      );
+    return true;
+  });
+}
+
+export async function supportQueue() {
+  await requireAdmin();
+  return db()
+    .prepare(
+      "SELECT * FROM supportMessages WHERE id IN (SELECT max(id) FROM supportMessages GROUP BY orderId) ORDER BY closed, id DESC",
+    )
+    .all()
+    .map((row) => ({
+      id: String(row.orderId),
+      closed: Boolean(row.closed),
+      preview: String(row.body).slice(0, 100),
+    }));
 }

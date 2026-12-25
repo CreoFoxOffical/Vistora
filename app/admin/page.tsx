@@ -1,4 +1,5 @@
 "use client";
+import { SupportQueue } from "../support";
 import { useState } from "react";
 import {
   signOut,
@@ -78,6 +79,7 @@ export default function ReviewQueue() {
               Sign out
             </button>
           </div>
+          <SupportQueue />
           <details>
             <summary>Recent decisions</summary>
             {log.map((entry) => (

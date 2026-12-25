@@ -365,6 +365,23 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(buyer.getByText("All caught up.")).toBeVisible();
   await buyer.getByText("My orders").click();
   await expect(buyer.getByText("Return: Received")).toBeVisible();
+  const support = buyer
+    .locator("section")
+    .filter({ hasText: "Return: Received" })
+    .getByText("Get order help")
+    .first();
+  await support.click();
+  await buyer.getByLabel("Message to support").fill("Has my strap arrived?");
+  await buyer.getByText("Send message").click();
+  await expect(buyer.getByText("Awaiting support")).toBeVisible();
+  const outsider = await browser.newPage();
+  await outsider.goto("/");
+  await outsider.getByRole("button", { name: "Account", exact: true }).click();
+  await outsider.getByText("My orders").click();
+  await expect(outsider.getByText("No orders yet.")).toBeVisible();
+  await expect(outsider.getByText("Has my strap arrived?")).toHaveCount(0);
+  await outsider.close();
+
   const search = buyer.getByLabel("Search orders");
   const status = buyer.getByLabel("Order status", { exact: true });
   await search.fill("smart watch");
@@ -440,6 +457,29 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(admin.getByText(reviewer)).toBeVisible();
   await admin.goto("/admin");
   await admin.getByText("Open queue").click();
+  await admin.getByText("Customer support").click();
+  await expect(admin.getByText("Has my strap arrived?")).toBeVisible();
+  await admin.getByText("Conversation").click();
+  await admin
+    .getByLabel("Support reply")
+    .fill("We received your strap yesterday.");
+  await admin.getByLabel("Resolve this request").check();
+  await admin.getByText("Send reply").click();
+  await expect(admin.getByText("Resolved", { exact: true })).toBeVisible();
+  await buyer.getByRole("button", { name: "Account", exact: true }).click();
+  await buyer.getByText("My orders").click();
+  await buyer.getByText("Get order help").first().click();
+  await expect(
+    buyer.getByText("We received your strap yesterday."),
+  ).toBeVisible();
+  await buyer
+    .getByLabel("Message to support")
+    .fill("Can I get an acknowledgement?");
+  await buyer.getByText("Reopen request").click();
+  await expect(buyer.getByText("Awaiting support")).toBeVisible();
+  await buyer.getByLabel("Close", { exact: true }).click();
+  await admin.getByText("Customer support").click();
+
   await admin
     .getByLabel("Feedback for seller")
     .fill("Specify the display type");

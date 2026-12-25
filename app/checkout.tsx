@@ -1,3 +1,4 @@
+import { OrderSupport } from "./support";
 import { customerProfile } from "./orders";
 import { deliveryOptions } from "./delivery";
 import { BuyAgain, type ReorderProps } from "./buy-again";
@@ -356,6 +357,7 @@ export function History({
             </p>
           )}
           <b>{money(order.total)}</b>
+          <OrderSupport id={order.id} />
           <a
             className="block mt-2 text-blue-700"
             href={"/receipt/" + order.id}
