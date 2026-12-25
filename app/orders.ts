@@ -34,6 +34,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
  CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
+ CREATE TABLE IF NOT EXISTS shipmentEvents(orderId TEXT,seller TEXT,stage INTEGER,recorded TEXT NOT NULL,PRIMARY KEY(orderId,seller,stage));
  CREATE TABLE IF NOT EXISTS fulfillment(orderId TEXT,seller TEXT,stage INTEGER NOT NULL,tracking TEXT NOT NULL,PRIMARY KEY(orderId,seller));
  CREATE TABLE IF NOT EXISTS coupons(code TEXT PRIMARY KEY,seller TEXT,sku INTEGER,percent INTEGER,expires TEXT,enabled INTEGER DEFAULT 1);
  CREATE TABLE IF NOT EXISTS salePrices(orderId TEXT,sku INTEGER,price INTEGER NOT NULL,PRIMARY KEY(orderId,sku));
@@ -158,6 +159,7 @@ export type Receipt = {
   discount?: number;
   cancelledAt?: string;
   shipments?: {
+    timestamps: Record<number, string>;
     name: string;
     reviewed?: boolean;
     request: ReturnInfo | null;
@@ -181,13 +183,21 @@ export async function historyForGuest(): Promise<Receipt[]> {
       const receipt: Receipt = JSON.parse(String(row.summary));
       receipt.shipments = db()
         .prepare(
-          `SELECT sku,rating,coalesce(stage,0) AS stage,coalesce(tracking,'') AS tracking FROM allocations LEFT JOIN fulfillment USING(orderId,seller) LEFT JOIN reviews USING(orderId,sku) WHERE orderId=?`,
+          `SELECT sku,seller,rating,coalesce(stage,0) AS stage,coalesce(tracking,'') AS tracking FROM allocations LEFT JOIN fulfillment USING(orderId,seller) LEFT JOIN reviews USING(orderId,sku) WHERE orderId=?`,
         )
         .all(receipt.id)
         .map((r) => ({
           name: catalogItems()[Number(r.sku)].name,
           sku: Number(r.sku),
           stage: Number(r.stage),
+          timestamps: Object.fromEntries(
+            db()
+              .prepare(
+                "SELECT stage,recorded FROM shipmentEvents WHERE orderId=? AND seller=?",
+              )
+              .all(receipt.id, r.seller)
+              .map((event) => [Number(event.stage), String(event.recorded)]),
+          ),
           tracking: String(r.tracking),
           reviewed: !!r.rating,
           request: returnInfo(receipt.id, Number(r.sku)),
@@ -568,6 +578,9 @@ export async function advanceShipment(
         `INSERT INTO fulfillment VALUES (?,?,?,?) ON CONFLICT(orderId,seller) DO UPDATE SET stage=excluded.stage,tracking=CASE WHEN excluded.stage=2 THEN excluded.tracking ELSE fulfillment.tracking END`,
       )
       .run(id, seller, stage + 1, stage === 1 ? reference : "");
+    db()
+      .prepare("INSERT INTO shipmentEvents VALUES (?,?,?,?)")
+      .run(id, seller, stage + 1, new Date().toISOString());
     return true;
   });
 }

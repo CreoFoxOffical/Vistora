@@ -226,6 +226,22 @@ export function History({ refresh }: { refresh: () => Promise<void> }) {
   return (
     <>
       {message && <p role="status">{message}</p>}
+      <button
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setMessage("");
+          try {
+            setOrders(await historyForGuest());
+          } catch {
+            setMessage("Could not refresh delivery updates. Try again.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Refresh tracking
+      </button>
       {orders.map((order) => (
         <section key={order.id} className="border-t pt-4">
           <h3>Demo order #{order.id.slice(0, 8)}</h3>
@@ -259,6 +275,62 @@ export function History({ refresh }: { refresh: () => Promise<void> }) {
                       {line.name} - {deliveryStages[line.stage]}{" "}
                       {line.tracking && " - Tracking " + line.tracking}
                     </p>
+                    <details className="my-3 rounded-xl border border-slate-200 p-3">
+                      <summary className="cursor-pointer font-semibold">
+                        Track delivery
+                      </summary>
+                      <ol className="mt-4 space-y-3">
+                        {deliveryStages.map((label, index) => {
+                          const date =
+                            index === 0 ? order.date : line.timestamps[index];
+                          const reached = index <= line.stage;
+                          return (
+                            <li
+                              key={label}
+                              className="flex items-start gap-3"
+                              aria-current={
+                                index === line.stage ? "step" : undefined
+                              }
+                            >
+                              <div
+                                className={
+                                  "mt-1 h-3 w-3 rounded-full " +
+                                  (reached ? "bg-blue-700" : "bg-slate-200")
+                                }
+                              />
+                              <div>
+                                <b
+                                  className={
+                                    reached
+                                      ? "text-slate-900"
+                                      : "text-slate-500"
+                                  }
+                                >
+                                  {label}
+                                </b>
+                                {reached ? (
+                                  date ? (
+                                    <time
+                                      className="block text-sm text-slate-600"
+                                      dateTime={date}
+                                    >
+                                      {new Date(date).toLocaleString("en-IN", {
+                                        dateStyle: "medium",
+                                        timeStyle: "short",
+                                      })}
+                                    </time>
+                                  ) : (
+                                    <p>Update time unavailable</p>
+                                  )
+                                ) : (
+                                  <p>Pending</p>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </details>
                     {line.stage === 3 &&
                       (line.reviewed ? (
                         <p>Review published</p>

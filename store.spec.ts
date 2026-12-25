@@ -227,6 +227,13 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
 
   await page.getByText("Refresh orders").click();
   await page.getByText("Mark packed").click();
+  await expect(page.getByLabel("Tracking reference")).toBeVisible();
+  await buyer.getByText("Refresh tracking").click();
+  await buyer.getByText("Track delivery").click();
+  await expect(buyer.locator('li[aria-current="step"]')).toContainText(
+    "Packed",
+  );
+  await expect(buyer.locator("details time")).toHaveCount(2);
   await page.getByLabel("Tracking reference").fill("DEMO-451");
   await page.getByText("Mark shipped").click();
   await expect(page.getByText("Mark delivered")).toBeVisible();
@@ -240,6 +247,11 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.getByLabel("Account", { exact: true }).click();
   await buyer.getByText("My orders").click();
   await expect(buyer.getByText(/Delivered.*DEMO-451/)).toBeVisible();
+  await buyer.getByText("Track delivery").click();
+  await expect(buyer.locator('li[aria-current="step"]')).toContainText(
+    "Delivered",
+  );
+  await expect(buyer.locator("details time")).toHaveCount(4);
   await buyer.getByText("Write a review").click();
   await buyer.getByRole("combobox").selectOption("4");
   await buyer
