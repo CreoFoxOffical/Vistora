@@ -1,3 +1,4 @@
+import { deliveryStages, products as catalog } from "./catalog";
 import { useState, useEffect } from "react";
 import { money, products as initialProducts, type Bag } from "./catalog";
 import { cancelOrder } from "./orders";
@@ -176,8 +177,19 @@ export function History() {
             </p>
           ) : (
             <>
-              <p>Confirmed</p>
-              {confirmId === order.id ? (
+              {order.shipments?.length ? (
+                order.shipments.map((line) => (
+                  <p key={line.sku}>
+                    {catalog[line.sku].name} � {deliveryStages[line.stage]}
+                    {line.tracking && " � Tracking " + line.tracking}
+                  </p>
+                ))
+              ) : (
+                <p>Confirmed</p>
+              )}
+              {order.shipments?.some((line) => line.stage >= 2) ? (
+                <p>Cancellation closed after dispatch.</p>
+              ) : confirmId === order.id ? (
                 <div className="space-y-3">
                   <p>Cancel all items in this order?</p>
                   <button

@@ -79,3 +79,5 @@ export function editShopping(state: Shopping, edit: Edit): Shopping {
   }
   return { bag, saved: [...saved] };
 }
+
+export const deliveryStages = ["Confirmed", "Packed", "Shipped", "Delivered"];

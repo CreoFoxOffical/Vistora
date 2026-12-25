@@ -21,6 +21,7 @@ function db() {
     database.exec(`CREATE TABLE IF NOT EXISTS orders(
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
+ CREATE TABLE IF NOT EXISTS fulfillment(orderId TEXT,seller TEXT,stage INTEGER NOT NULL,tracking TEXT NOT NULL,PRIMARY KEY(orderId,seller));
  CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
  CREATE TABLE IF NOT EXISTS shopping(email TEXT PRIMARY KEY, contents TEXT NOT NULL);
@@ -124,6 +125,7 @@ async function owner() {
 }
 export type Receipt = {
   cancelledAt?: string;
+  shipments?: { sku: number; stage: number; tracking: string }[];
   id: string;
   items: string[];
   total: number;
@@ -136,7 +138,20 @@ export async function historyForGuest(): Promise<Receipt[]> {
   return db()
     .prepare("SELECT summary FROM orders WHERE guest=? ORDER BY rowid DESC")
     .all(guest)
-    .map((row) => JSON.parse(String(row.summary)));
+    .map((row) => {
+      const receipt: Receipt = JSON.parse(String(row.summary));
+      receipt.shipments = db()
+        .prepare(
+          `SELECT sku,coalesce(stage,0) AS stage,coalesce(tracking,'') AS tracking FROM allocations LEFT JOIN fulfillment USING(orderId,seller) WHERE orderId=?`,
+        )
+        .all(receipt.id)
+        .map((r) => ({
+          sku: Number(r.sku),
+          stage: Number(r.stage),
+          tracking: String(r.tracking),
+        }));
+      return receipt;
+    });
 }
 
 export async function placeOrder(id: string, bag: Bag, data: FormData) {
@@ -298,7 +313,7 @@ export async function cancelOrder(id: string) {
     const result = db()
       .prepare(
         `UPDATE orders SET summary=json_set(summary,'$.cancelledAt',?)
- WHERE id=? AND guest=? AND json_extract(summary,'$.cancelledAt') IS NULL`,
+ WHERE id=? AND guest=? AND json_extract(summary,'$.cancelledAt') IS NULL AND NOT EXISTS (SELECT 1 FROM fulfillment WHERE orderId=orders.id AND stage>=2)`,
       )
       .run(new Date().toISOString(), id, guest);
     if (result.changes)
@@ -385,4 +400,70 @@ export async function publishOffer(form: FormData) {
     .prepare("INSERT OR REPLACE INTO offers VALUES (?,?,?,?)")
     .run(seller, sku, price, stock);
   return "";
+}
+
+export async function sellerOrders() {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  const rows = db()
+    .prepare(
+      `SELECT a.orderId,a.sku,a.units,o.summary,o.address,coalesce(f.stage,0) AS stage,coalesce(f.tracking,'') AS tracking
+ FROM allocations a JOIN orders o ON a.orderId=o.id LEFT JOIN fulfillment f USING(orderId,seller)
+ WHERE a.seller=? ORDER BY o.rowid DESC,a.sku`,
+    )
+    .all(seller);
+  const groups = new Map<
+    string,
+    {
+      id: string;
+      date: string;
+      stage: number;
+      tracking: string;
+      items: string[];
+      address: string[];
+    }
+  >();
+  for (const row of rows) {
+    const id = String(row.orderId);
+    const receipt: Receipt = JSON.parse(String(row.summary));
+    const stage = receipt.cancelledAt ? -1 : Number(row.stage);
+    const shipment = groups.get(id) ?? {
+      id,
+      date: receipt.date,
+      stage,
+      tracking: String(row.tracking),
+      items: [],
+      address: stage < 0 || stage === 3 ? [] : JSON.parse(String(row.address)),
+    };
+    shipment.items.push(row.units + " × " + products[Number(row.sku)].name);
+    groups.set(id, shipment);
+  }
+  return [...groups.values()];
+}
+
+export async function advanceShipment(
+  id: string,
+  stage: number,
+  tracking: string,
+) {
+  const seller = await sellerEmail();
+  if (!seller || ![0, 1, 2].includes(stage) || typeof tracking !== "string")
+    return false;
+  const reference = tracking.trim();
+  if (stage === 1 && (!reference || reference.length > 80)) return false;
+  return transaction(() => {
+    const order = db()
+      .prepare(
+        `SELECT coalesce(stage,0) AS stage FROM orders o JOIN allocations a ON o.id=a.orderId LEFT JOIN fulfillment USING(orderId,seller)
+ WHERE o.id=? AND a.seller=? AND json_extract(o.summary,'$.cancelledAt') IS NULL`,
+      )
+      .get(id, seller);
+    if (!order || Number(order.stage) !== stage) return false;
+    db()
+      .prepare(
+        `INSERT INTO fulfillment VALUES (?,?,?,?) ON CONFLICT(orderId,seller) DO UPDATE SET stage=excluded.stage,tracking=CASE WHEN excluded.stage=2 THEN excluded.tracking ELSE fulfillment.tracking END`,
+      )
+      .run(id, seller, stage + 1, stage === 1 ? reference : "");
+    return true;
+  });
 }

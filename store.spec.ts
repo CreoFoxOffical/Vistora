@@ -153,7 +153,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   }
 
   await buyer.getByText("Place demo order").click();
-  await expect(buyer.getByText(/Demo order #/)).toBeVisible();
+  await expect(buyer.getByText(/Demo order #/).first()).toBeVisible();
   await page.reload();
   await page.getByLabel("Account", { exact: true }).click();
   await page.getByText("Seller center").click();
@@ -165,5 +165,42 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByLabel("Account", { exact: true }).click();
   await page.getByText("Seller center").click();
   await expect(item.locator('[name="stock"]')).toHaveValue("3");
+  await page.getByText("Sales orders").click();
+  await expect(page.getByText(/Cancelled/)).toBeVisible();
+  await buyer.reload();
+  await expect(buyer.locator("article").first()).toContainText("2,121");
+  await buyer.locator("article .card").first().click();
+  await expect(buyer.getByText("3 available")).toBeVisible();
+  await buyer.getByText("Add to bag").click();
+  await buyer.getByText("Guest checkout").click();
+  for (const [name, value] of Object.entries({
+    Name: "Guest",
+    Street: "Demo street",
+    Phone: "9876543210",
+    PIN: "123456",
+    City: "Demo city",
+    State: "Demo state",
+  })) {
+    await buyer.locator('input[name="' + name + '"]').fill(value);
+  }
+
+  await buyer.getByText("Place demo order").click();
+  await expect(buyer.getByText(/Demo order #/).first()).toBeVisible();
+
+  await page.getByText("Refresh orders").click();
+  await page.getByText("Mark packed").click();
+  await page.getByLabel("Tracking reference").fill("DEMO-451");
+  await page.getByText("Mark shipped").click();
+  await expect(page.getByText("Mark delivered")).toBeVisible();
+  await buyer.getByText("Cancel order", { exact: true }).click();
+  await buyer.getByText("Confirm cancellation").click();
+  await expect(buyer.getByText(/Shipped.*DEMO-451/)).toBeVisible();
+  await expect(buyer.getByText("Cancel order", { exact: true })).toHaveCount(0);
+  await page.getByText("Mark delivered").click();
+  await expect(page.getByText(/Delivered/)).toBeVisible();
+  await buyer.reload();
+  await buyer.getByLabel("Account", { exact: true }).click();
+  await buyer.getByText("My orders").click();
+  await expect(buyer.getByText(/Delivered.*DEMO-451/)).toBeVisible();
   await buyer.close();
 });
