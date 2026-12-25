@@ -1,3 +1,4 @@
+import { customerProfile } from "./orders";
 import { deliveryOptions } from "./delivery";
 import { BuyAgain, type ReorderProps } from "./buy-again";
 import { ReviewForm } from "./reviews";
@@ -24,15 +25,25 @@ export function Checkout({
   const [pin, setPin] = useState("");
   const [method, setMethod] = useState("Standard");
   const [saving, setSaving] = useState(0);
+  const [profile, setProfile] = useState({ name: "", phone: "" });
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selected, setSelected] = useState("");
   useEffect(() => {
-    if (customer)
-      addressBook()
-        .then(setAddresses)
-        .catch(() =>
-          setError("Unable to retrieve addresses. Enter the address manually."),
-        );
+    if (!customer) return;
+    let current = true;
+    customerProfile()
+      .then((data) => {
+        if (current) setProfile(data);
+      })
+      .catch(() => setError("Enter your contact details manually."));
+    addressBook()
+      .then((data) => {
+        if (current) setAddresses(data);
+      })
+      .catch(() => setError("Enter your address manually."));
+    return () => {
+      current = false;
+    };
   }, [customer]);
   const address = addresses.find((item) => item.id === selected);
   const [error, setError] = useState("");
@@ -128,7 +139,15 @@ export function Checkout({
                         setMethod("Standard");
                       },
                     }
-                  : { defaultValue: address?.fields[index] ?? "" })}
+                  : {
+                      defaultValue:
+                        address?.fields[index] ??
+                        (field === "Name"
+                          ? profile.name
+                          : field === "Phone"
+                            ? profile.phone
+                            : ""),
+                    })}
                 inputMode={digits ? "numeric" : "text"}
                 pattern={
                   digits

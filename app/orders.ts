@@ -51,6 +51,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS reviewers(email TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY,listing INTEGER,reviewer TEXT,product TEXT,status TEXT,note TEXT,created TEXT);
  CREATE TABLE IF NOT EXISTS recentViews(email TEXT,sku INTEGER,PRIMARY KEY(email,sku));
+ CREATE TABLE IF NOT EXISTS profiles(email TEXT PRIMARY KEY,name TEXT NOT NULL,phone TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS customers(email TEXT PRIMARY KEY,password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT NOT NULL, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS resets(email TEXT PRIMARY KEY,digest TEXT,expires INTEGER);
@@ -1531,4 +1532,24 @@ export async function replyToReview(id: number, reply: string) {
       )
       .run(reply.trim(), id, seller).changes === 1
   );
+}
+
+export async function customerProfile() {
+  const email = await currentCustomer();
+  const row = email
+    ? db().prepare("SELECT name,phone FROM profiles WHERE email=?").get(email)
+    : undefined;
+  return { name: String(row?.name ?? ""), phone: String(row?.phone ?? "") };
+}
+export async function saveProfile(data: FormData) {
+  const email = await currentCustomer();
+  if (!email) return "Sign in again to save your profile.";
+  const name = String(data.get("name") ?? "").trim();
+  const phone = String(data.get("phone") ?? "").trim();
+  if (!name || name.length > 100 || !/^\d{10}$/.test(phone))
+    return "Enter your name and a 10-digit mobile number.";
+  db()
+    .prepare("INSERT OR REPLACE INTO profiles VALUES(?,?,?)")
+    .run(email, name, phone);
+  return "";
 }

@@ -1,3 +1,4 @@
+import { customerProfile, saveProfile } from "./orders";
 import { useEffect } from "react";
 import { sendCode, confirmCode, verifiedCustomer } from "./orders";
 import { useState } from "react";
@@ -26,6 +27,7 @@ export function Account({
     return (
       <>
         <p>{email}</p>
+        <Profile key={"profile:" + email} />
         <Verification key={email} changed={changed} />
         <button
           onClick={async () => {
@@ -268,5 +270,105 @@ function Recovery({ back }: { back: () => void }) {
         Back to sign in
       </button>
     </form>
+  );
+}
+
+function Profile() {
+  const [profile, setProfile] =
+    useState<Awaited<ReturnType<typeof customerProfile>>>();
+  const [editing, setEditing] = useState(false);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    customerProfile()
+      .then(setProfile)
+      .catch(() => setMessage("Unable to load your profile."));
+  }, []);
+  return (
+    <>
+      {message && <p role="status">{message}</p>}
+      {profile &&
+        (editing ? (
+          <form
+            className="checkout"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (busy) return;
+              setBusy(true);
+              const data = new FormData(e.currentTarget);
+              try {
+                const error = await saveProfile(data);
+                if (error) {
+                  setMessage(error);
+                  return;
+                }
+                setProfile(await customerProfile());
+                setEditing(false);
+                setMessage("Profile saved.");
+              } catch {
+                setMessage(
+                  "Unable to confirm changes. Reopen Account to check.",
+                );
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <label>
+              Full name
+              <input
+                name="name"
+                autoComplete="name"
+                defaultValue={profile.name}
+                required
+                maxLength={100}
+              />
+            </label>
+            <label>
+              Mobile number
+              <input
+                name="phone"
+                type="tel"
+                autoComplete="tel-national"
+                inputMode="numeric"
+                pattern="[0-9]{10}"
+                maxLength={10}
+                required
+                defaultValue={profile.phone}
+              />
+            </label>
+            <p>Checkout uses these details for new addresses.</p>
+            <button className="primary" disabled={busy}>
+              Save profile
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setMessage("");
+                setEditing(false);
+              }}
+            >
+              Discard changes
+            </button>
+          </form>
+        ) : (
+          <>
+            {profile.name && (
+              <p>
+                {profile.name} · {profile.phone}
+              </p>
+            )}
+            <button
+              onClick={() => {
+                setMessage("");
+                setEditing(true);
+              }}
+            >
+              Edit profile
+            </button>
+          </>
+        ))}
+    </>
   );
 }

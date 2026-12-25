@@ -130,6 +130,13 @@ test("account bag survives sign out", async ({ page }) => {
   await page.getByText("Register", { exact: true }).click();
   await expect(page.getByText(email)).toBeVisible();
   await page.getByLabel("Close", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByText("Edit profile").click();
+  await page.getByLabel("Full name").fill("Demo Customer");
+  await page.getByLabel("Mobile number").fill("9123456789");
+  await page.getByText("Save profile").click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
+  await page.getByLabel("Close", { exact: true }).click();
   await page.locator("article .card").nth(1).click();
   await page.getByLabel("Close", { exact: true }).click();
   await page.getByRole("button", { name: "Account", exact: true }).click();
@@ -156,6 +163,8 @@ test("account bag survives sign out", async ({ page }) => {
   await expect(page.getByText("Checkout", { exact: true })).toBeVisible();
 
   await page.getByText("Checkout", { exact: true }).click();
+  await expect(page.locator('input[name="Name"]')).toHaveValue("Demo Customer");
+  await expect(page.locator('input[name="Phone"]')).toHaveValue("9123456789");
   for (const [name, value] of Object.entries({
     Name: "Guest",
     Street: "Demo street",
@@ -176,6 +185,8 @@ test("account bag survives sign out", async ({ page }) => {
   await page.getByText("Checkout", { exact: true }).click();
   await page.getByLabel("Saved addresses").selectOption({ index: 1 });
   await expect(page.locator('input[name="Street"]')).toHaveValue("Demo street");
+  await expect(page.locator('input[name="Name"]')).toHaveValue("Guest");
+  await expect(page.locator('input[name="Phone"]')).toHaveValue("9876543210");
   await page.getByText("Remove saved address").click();
   await expect(page.getByLabel("Saved addresses")).toHaveCount(0);
 });
