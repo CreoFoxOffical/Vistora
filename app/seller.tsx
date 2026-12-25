@@ -1,5 +1,6 @@
 import { ReturnPanel } from "./returns";
 import { useEffect, useState } from "react";
+import { Coupons } from "./coupons";
 import { SalesReport } from "./sales-report";
 import { sellerOrders, advanceShipment } from "./orders";
 import { deliveryStages } from "./catalog";
@@ -26,7 +27,7 @@ export function Seller({
   return (
     <>
       <div className="flex flex-wrap gap-4 border-b">
-        {["Listings", "Sales orders", "Reports"].map((label) => (
+        {["Listings", "Sales orders", "Reports", "Coupons"].map((label) => (
           <button
             key={label}
             className="pb-2 aria-pressed:border-b-2 aria-pressed:text-blue-700"
@@ -37,7 +38,9 @@ export function Seller({
           </button>
         ))}
       </div>
-      {tab === "Reports" ? (
+      {tab === "Coupons" ? (
+        <Coupons products={products} />
+      ) : tab === "Reports" ? (
         <SalesReport />
       ) : tab === "Sales orders" ? (
         <Fulfillment />

@@ -329,6 +329,27 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await admin.getByText("Refresh queue").click();
   await expect(admin.getByText(/Access denied/)).toBeVisible();
   await admin.close();
+  await page.reload();
+  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByText("Seller center").click();
+  await page.getByText("Coupons", { exact: true }).click();
+  await page
+    .getByLabel("Eligible product")
+    .selectOption({ label: "Trail Timer" });
+  await page.getByLabel("Coupon code").fill("TRAIL10");
+  await page.getByLabel("Discount percent").fill("10");
+  await page.getByLabel("Expiry date").fill("2099-01-01");
+  await page.getByText("Create coupon").click();
+  await expect(page.getByText("Coupon created.")).toBeVisible();
+
+  await page.getByLabel("Coupon code").fill("PAUSE20");
+  await page.getByLabel("Discount percent").fill("20");
+  await page.getByLabel("Expiry date").fill("2099-01-01");
+  await page
+    .getByLabel("Eligible product")
+    .selectOption({ label: "Trail Timer" });
+  await page.getByText("Create coupon").click();
+  await expect(page.getByText(/PAUSE20/)).toBeVisible();
   await buyer.reload();
   await buyer.getByLabel("Search products").fill("Trail Timer");
   await expect(card).toHaveCount(1);
@@ -355,6 +376,21 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     await buyer.locator('input[name="' + name + '"]').fill(value);
   }
 
+  await buyer.getByLabel("Coupon code").fill("WRONG");
+  await buyer.getByText("Apply code").click();
+  await expect(buyer.getByText(/Code expired/)).toBeVisible();
+  await buyer.getByLabel("Coupon code").fill("PAUSE20");
+  await buyer.getByText("Apply code").click();
+  await expect(buyer.getByText(/PAUSE20 saved/)).toBeVisible();
+  await page.getByText("Disable code").first().click();
+  await expect(page.getByText("Coupon disabled.")).toBeVisible();
+  await buyer.getByText("Place demo order").click();
+  await expect(buyer.getByText(/Coupon unavailable/)).toBeVisible();
+  await buyer.getByText("Remove coupon").click();
+  await buyer.getByLabel("Coupon code").fill("trail10");
+  await buyer.getByText("Apply code").click();
+  await expect(buyer.getByText(/TRAIL10 saved.*153/)).toBeVisible();
+  await expect(buyer.getByText(/Total.*1,377/)).toBeVisible();
   await buyer.getByText("Place demo order").click();
   await expect(buyer.getByText(/Trail Timer.*Confirmed/)).toBeVisible();
   await page.reload();
@@ -367,7 +403,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
       .locator('[name="stock"]'),
   ).toHaveValue("5");
   await page.getByText("Reports", { exact: true }).click();
-  await expect(page.getByTestId("net-sales")).toContainText("1,530");
+  await expect(page.getByTestId("net-sales")).toContainText("1,377");
   await expect(page.getByText(/2 orders .* 1 cancelled/)).toBeVisible();
   await expect(page.getByText("Received returns").locator("..")).toContainText(
     "2,121",
@@ -375,7 +411,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByLabel("Order period").selectOption("0");
   await expect(
     page.getByRole("row").filter({ hasText: "Trail Timer" }),
-  ).toContainText("1,530");
+  ).toContainText("1,377");
   await buyer.close();
 });
 

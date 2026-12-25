@@ -33,6 +33,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS fulfillment(orderId TEXT,seller TEXT,stage INTEGER NOT NULL,tracking TEXT NOT NULL,PRIMARY KEY(orderId,seller));
+ CREATE TABLE IF NOT EXISTS coupons(code TEXT PRIMARY KEY,seller TEXT,sku INTEGER,percent INTEGER,expires TEXT,enabled INTEGER DEFAULT 1);
  CREATE TABLE IF NOT EXISTS salePrices(orderId TEXT,sku INTEGER,price INTEGER NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
@@ -150,6 +151,8 @@ async function owner() {
   return guest && /^[a-f0-9-]{36}$/.test(guest) ? guest : undefined;
 }
 export type Receipt = {
+  coupon?: string;
+  discount?: number;
   cancelledAt?: string;
   shipments?: {
     name: string;
@@ -248,6 +251,22 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
         .get(id, guest!)
         ? ""
         : "Refresh and try again.";
+    const code = String(data.get("coupon") ?? "")
+      .trim()
+      .toUpperCase();
+    const deal = code ? quoteCoupon(code, bag) : null;
+    if (
+      code &&
+      (!deal ||
+        String(deal.discount) !== data.get("discount") ||
+        String(deal.sku) !== data.get("discountSku"))
+    )
+      return "Coupon unavailable or changed. Remove it or apply it again.";
+    if (deal) {
+      receipt.coupon = code;
+      receipt.discount = deal.discount;
+      receipt.total -= deal.discount;
+    }
     for (const [sku, offer] of selected) {
       const updated = db()
         .prepare(
@@ -260,7 +279,7 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
         .run(id, offer.seller, sku, bag[sku]);
       db()
         .prepare("INSERT INTO salePrices VALUES (?,?,?)")
-        .run(id, sku, offer.price);
+        .run(id, sku, offer.price - (deal?.sku === sku ? deal.perUnit : 0));
     }
     const result = db()
       .prepare("INSERT OR IGNORE INTO orders VALUES (?,?,?,?)")
@@ -1061,4 +1080,80 @@ export async function salesReport(days: number) {
     missing,
     lines: [...lines.values()].sort((a, b) => b.net - a.net),
   };
+}
+
+function quoteCoupon(code: string, bag: Bag) {
+  const coupon = db()
+    .prepare("SELECT * FROM coupons WHERE code=? AND enabled=1 AND expires>=?")
+    .get(code, new Date().toISOString().slice(0, 10));
+  if (!coupon) return null;
+  const sku = Number(coupon.sku);
+  const count = bag[sku];
+  const offer = bestOffer(sku);
+  if (
+    !offer ||
+    offer.seller !== coupon.seller ||
+    !Number.isSafeInteger(count) ||
+    count < 1 ||
+    count > offer.stock ||
+    count > 99
+  )
+    return null;
+  const perUnit = Math.floor((offer.price * Number(coupon.percent)) / 100);
+  return perUnit ? { sku, perUnit, discount: perUnit * count, code } : null;
+}
+export async function applyCoupon(code: string, bag: Bag) {
+  if (typeof code !== "string" || code.length > 32 || !bag) return null;
+  return quoteCoupon(code.trim().toUpperCase(), bag);
+}
+export async function sellerCoupons() {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  return db()
+    .prepare("SELECT * FROM coupons WHERE seller=? ORDER BY rowid DESC")
+    .all(seller)
+    .map((r) => ({
+      code: String(r.code),
+      sku: Number(r.sku),
+      percent: Number(r.percent),
+      expires: String(r.expires),
+      enabled: Boolean(r.enabled),
+    }));
+}
+export async function addCoupon(data: FormData) {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  const sku = Number(data.get("sku"));
+  const percent = Number(data.get("percent"));
+  const code = String(data.get("code")).trim().toUpperCase();
+  const expires = String(data.get("expires"));
+  const date = new Date(expires);
+  if (
+    !/^[A-Z0-9-]{4,24}$/.test(code) ||
+    !Number.isInteger(percent) ||
+    percent < 1 ||
+    percent > 90 ||
+    !Number.isFinite(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== expires ||
+    expires < new Date().toISOString().slice(0, 10)
+  )
+    return "Check the code, discount and expiry.";
+  const offer = db()
+    .prepare("SELECT price FROM offers WHERE seller=? AND sku=?")
+    .get(seller, sku);
+  if (!offer || Number(offer.price) * percent < 100)
+    return "Choose an offer with a discount of at least one rupee.";
+  const row = db()
+    .prepare(
+      "INSERT OR IGNORE INTO coupons(code,seller,sku,percent,expires) VALUES(?,?,?,?,?)",
+    )
+    .run(code, seller, sku, percent, expires);
+  return row.changes ? "" : "Code already in use.";
+}
+export async function disableCoupon(code: string) {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  db()
+    .prepare("UPDATE coupons SET enabled=0 WHERE seller=? AND code=?")
+    .run(seller, code);
 }

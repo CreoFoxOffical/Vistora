@@ -5,6 +5,7 @@ import { useState, useEffect } from "react";
 import { money, products as initialProducts, type Bag } from "./catalog";
 import { cancelOrder } from "./orders";
 import { addressBook, removeAddress, type Address } from "./orders";
+import { CouponBox } from "./coupons";
 import { placeOrder, historyForGuest, type Receipt } from "./orders";
 
 export function Checkout({
@@ -18,6 +19,7 @@ export function Checkout({
   bag: Bag;
   finish: () => void;
 }) {
+  const [saving, setSaving] = useState(0);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selected, setSelected] = useState("");
   useEffect(() => {
@@ -138,7 +140,8 @@ export function Checkout({
           ),
       )}
       <div>Standard delivery · Free</div>
-      <h3>Total {money(total)}</h3>
+      <CouponBox bag={bag} setSaving={setSaving} pending={pending} />
+      <h3>Total {money(total - saving)}</h3>
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={pending}>
         {pending ? "Submitting…" : "Place demo order"}
@@ -171,6 +174,11 @@ export function History({ refresh }: { refresh: () => Promise<void> }) {
           {order.items.map((item) => (
             <div key={item}>{item}</div>
           ))}
+          {order.discount && (
+            <p>
+              Coupon {order.coupon} saved {money(order.discount)}
+            </p>
+          )}
           <b>{money(order.total)}</b>
           {order.cancelledAt ? (
             <p>
