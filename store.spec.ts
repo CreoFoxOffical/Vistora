@@ -137,11 +137,25 @@ test("account bag survives sign out", async ({ page }) => {
   await page.getByText("Save profile").click();
   await expect(page.getByText("Profile saved.")).toBeVisible();
   await page.getByLabel("Close", { exact: true }).click();
+  await page.getByLabel("Search products").fill("Electronics");
+  await page.getByText("Filters", { exact: true }).click();
+  await page.getByLabel("Maximum price").fill("3499");
+  await page.getByLabel("Minimum rating").selectOption("4");
+  await page.getByLabel("In stock only").check();
+  await page.getByLabel("Sort products").selectOption("Lowest price");
+  await page.getByText("Save search", { exact: true }).click();
+  await expect(page.getByText("Search saved.")).toBeVisible();
+  await page.getByText("Save search", { exact: true }).click();
+  await expect(page.getByText("Search already saved.")).toBeVisible();
+  await page.reload();
   await page.locator("article .card").nth(1).click();
   await page.getByLabel("Close", { exact: true }).click();
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Sign out").click();
   await expect(page.getByText("Sign in", { exact: true })).toBeVisible();
+  await expect(page.getByText("Saved searches", { exact: true })).toHaveCount(
+    0,
+  );
   await page.getByText("Recently viewed", { exact: true }).click();
   await expect(page.locator("article")).toHaveCount(1);
   await expect(page.locator("article")).toContainText("Smart Watch");
@@ -152,6 +166,22 @@ test("account bag survives sign out", async ({ page }) => {
   await page.getByLabel("Password", { exact: true }).fill("sample-password");
   await page.getByText("Sign in", { exact: true }).click();
   await expect(page.getByText(email)).toBeVisible();
+  await page.getByLabel("Close", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByText("Saved searches", { exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByText("Electronics", { exact: true })
+    .click();
+  await expect(page.getByLabel("Search products")).toHaveValue("Electronics");
+  await expect(page.getByLabel("Sort products")).toHaveValue("Lowest price");
+  await expect(page.getByLabel("Maximum price")).toHaveValue("3499");
+  await expect(page.getByLabel("Minimum rating")).toHaveValue("4");
+  await expect(page.getByLabel("In stock only")).toBeChecked();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByText("Saved searches", { exact: true }).click();
+  await page.getByLabel("Delete search Electronics").click();
+  await expect(page.getByText("No saved searches yet.")).toBeVisible();
   await page.getByLabel("Close", { exact: true }).click();
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Recently viewed", { exact: true }).click();

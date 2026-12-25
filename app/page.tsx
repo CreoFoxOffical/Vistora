@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { Updates } from "./updates";
+import { SearchLibrary, SaveSearch } from "./saved-searches";
 import { recentViews } from "./orders";
 import { unreadCount } from "./orders";
 import { Seller } from "./seller";
@@ -434,6 +435,12 @@ export default function Store() {
               count={results.length}
             />
           )}
+          {query.trim() && email && (
+            <SaveSearch
+              key={JSON.stringify([query, filters, sort, email])}
+              criteria={{ query, filters, sort }}
+            />
+          )}
           {section === "Recently viewed" && !query.trim() && (
             <>
               {historyError && <p role="alert">{historyError}</p>}
@@ -464,6 +471,7 @@ export default function Store() {
                 {favorite(p.id)}
                 <button
                   className="card"
+                  disabled={!ready}
                   onClick={() => {
                     const url = new URL(location.href);
                     url.searchParams.set("product", String(p.id));
@@ -604,6 +612,17 @@ export default function Store() {
           {panel === "Order updates" && (
             <Updates count={setUnread} orders={() => open("My orders")} />
           )}
+          {panel === "Saved searches" && email && (
+            <SearchLibrary
+              key={email}
+              choose={(entry) => {
+                browse(categories[0]);
+                setQuery(entry.query);
+                setFilters(entry.filters);
+                setSort(entry.sort);
+              }}
+            />
+          )}
           {panel === "Account" && (
             <>
               <Account
@@ -622,6 +641,11 @@ export default function Store() {
                 Order updates {unread > 0 ? "(" + unread + " unread)" : ""}
                 <ArrowRight />
               </button>
+              {email && (
+                <button onClick={() => open("Saved searches")}>
+                  Saved searches <ArrowRight />
+                </button>
+              )}
               <button onClick={() => browse("Recently viewed")}>
                 Recently viewed <ArrowRight />
               </button>

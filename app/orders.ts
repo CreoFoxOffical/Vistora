@@ -52,6 +52,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS codes(email TEXT PRIMARY KEY,token TEXT,digest TEXT,expires INTEGER,tries INTEGER);
  CREATE TABLE IF NOT EXISTS reviewers(email TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY,listing INTEGER,reviewer TEXT,product TEXT,status TEXT,note TEXT,created TEXT);
+ CREATE TABLE IF NOT EXISTS savedSearches(id INTEGER PRIMARY KEY,email TEXT NOT NULL,criteria TEXT NOT NULL,UNIQUE(email,criteria));
  CREATE TABLE IF NOT EXISTS recentViews(email TEXT,sku INTEGER,PRIMARY KEY(email,sku));
  CREATE TABLE IF NOT EXISTS profiles(email TEXT PRIMARY KEY,name TEXT NOT NULL,phone TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS customers(email TEXT PRIMARY KEY,password TEXT NOT NULL);
@@ -1677,4 +1678,82 @@ export async function supportQueue() {
       closed: Boolean(row.closed),
       preview: String(row.body).slice(0, 100),
     }));
+}
+
+export type SearchCriteria = {
+  query: string;
+  filters: { min: string; max: string; rating: string; available: boolean };
+  sort: string;
+};
+export async function saveSearch(criteria: SearchCriteria) {
+  const email = await currentCustomer();
+  if (!email) return "Sign in to save searches.";
+  const { query, filters, sort } = criteria;
+  if (
+    typeof query !== "string" ||
+    !query.trim() ||
+    query.length > 120 ||
+    !filters ||
+    !["Featured", "Lowest price", "Highest rated"].includes(sort)
+  )
+    return "Check your search terms.";
+  const { min, max, rating, available } = filters;
+  if (
+    ![min, max].every(
+      (v) =>
+        typeof v === "string" &&
+        v.length <= 15 &&
+        Number.isFinite(Number(v)) &&
+        Number(v) >= 0,
+    ) ||
+    (max && Number(min) > Number(max)) ||
+    !["", "3", "4", "4.5"].includes(rating) ||
+    typeof available !== "boolean"
+  )
+    return "Check your filter values.";
+  const data = JSON.stringify({
+    query: query.trim(),
+    filters: { min, max, rating, available },
+    sort,
+  });
+  return transaction(() => {
+    if (
+      db()
+        .prepare("SELECT 1 FROM savedSearches WHERE email=? AND criteria=?")
+        .get(email, data)
+    )
+      return "Search already saved.";
+    if (
+      Number(
+        db()
+          .prepare("SELECT count(*) AS n FROM savedSearches WHERE email=?")
+          .get(email)?.n,
+      ) >= 30
+    )
+      return "Remove a saved search before adding another.";
+    db()
+      .prepare("INSERT INTO savedSearches(email,criteria) VALUES (?,?)")
+      .run(email, data);
+    return "Search saved.";
+  });
+}
+export async function savedSearches() {
+  const email = await currentCustomer();
+  if (!email) return [];
+  return db()
+    .prepare(
+      "SELECT id,criteria FROM savedSearches WHERE email=? ORDER BY id DESC",
+    )
+    .all(email)
+    .map((row) => ({
+      id: Number(row.id),
+      criteria: JSON.parse(String(row.criteria)) as SearchCriteria,
+    }));
+}
+export async function deleteSearch(id: number) {
+  const email = await currentCustomer();
+  if (email)
+    db()
+      .prepare("DELETE FROM savedSearches WHERE email=? AND id=?")
+      .run(email, id);
 }
