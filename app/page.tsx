@@ -551,6 +551,26 @@ export default function Store() {
                       </button>
                     </div>
                   )}
+                {section === "Wishlist" && !query.trim() && (
+                  <button
+                    className="mt-3 rounded-xl bg-slate-900 text-white py-2 px-3 text-sm disabled:opacity-60"
+                    disabled={
+                      !ready ||
+                      !p.stock ||
+                      (bag[p.id] ?? 0) >= Math.min(99, p.stock)
+                    }
+                    onClick={() => {
+                      edit({ id: p.id, action: "moveToBag" });
+                      open("Shopping bag");
+                    }}
+                  >
+                    {!p.stock
+                      ? "Out of stock"
+                      : (bag[p.id] ?? 0) >= Math.min(99, p.stock)
+                        ? "Bag limit reached"
+                        : "Move to bag"}
+                  </button>
+                )}
                 <button
                   className="compare-toggle"
                   aria-label={"Compare " + p.name}

@@ -61,7 +61,8 @@ export type Edit = {
     | "save"
     | "unsave"
     | "acknowledge"
-    | "dismissStock";
+    | "dismissStock"
+    | "moveToBag";
 };
 
 export function editShopping(
@@ -87,6 +88,12 @@ export function editShopping(
       break;
     case "unsave":
       saved.delete(id);
+      break;
+    case "moveToBag":
+      if (saved.has(id) && quantity < Math.min(99, stock ?? 0)) {
+        bag[id] = quantity + 1;
+        saved.delete(id);
+      }
       break;
     case "add":
       bag[id] = Math.min(99, quantity + 1);

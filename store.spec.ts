@@ -111,8 +111,9 @@ test("desktop discovery and wishlist", async ({ page }) => {
   await page.reload();
   await page.getByLabel("Wishlist").click();
   await expect(page.locator("article")).toHaveCount(1);
-  await page.locator("article .card").click();
-  await page.getByText("Add to bag").click();
+  await page.getByText("Move to bag").click();
+  await expect(page.getByRole("dialog")).toContainText("Ceramic Table Lamp");
+  await expect(page.locator("article")).toHaveCount(0);
   await page.getByText("Save for later").click();
   await expect(page.getByText("Your bag is empty.")).toBeVisible();
 });
@@ -189,6 +190,11 @@ test("account bag survives sign out", async ({ page }) => {
   await expect(page.locator("article")).toContainText("Everyday Sneakers");
   await page.getByLabel("Wishlist", { exact: true }).click();
   await expect(page.locator("article")).toHaveCount(1);
+  await page.getByText("Move to bag").click();
+  await expect(page.getByRole("dialog")).toContainText("Smart Watch");
+  await page.reload();
+  await page.getByLabel("Wishlist", { exact: true }).click();
+  await expect(page.getByText("Your wishlist is empty.")).toBeVisible();
   await page.getByLabel("Shopping bag", { exact: true }).click();
   await expect(page.getByText("Checkout", { exact: true })).toBeVisible();
 
@@ -243,6 +249,10 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.locator("article .card").first().click();
   await expect(buyer.getByText("Add to bag")).toBeDisabled();
   await buyer.getByLabel("Close", { exact: true }).click();
+  await buyer.getByLabel("Wishlist", { exact: true }).click();
+  await expect(
+    buyer.getByRole("button", { name: "Out of stock", exact: true }),
+  ).toBeDisabled();
   await item.locator('[name="stock"]').fill("3");
   await item.getByText("Save offer").click();
   await expect(item.getByText("Save offer")).toBeEnabled();
