@@ -5,7 +5,7 @@ import { ReturnPanel } from "./returns";
 import { useEffect, useState } from "react";
 import { Coupons } from "./coupons";
 import { SalesReport } from "./sales-report";
-import { sellerOrders, advanceShipment } from "./orders";
+import { salesAlerts, sellerOrders, advanceShipment } from "./orders";
 import { deliveryStages } from "./catalog";
 import { mySubmissions } from "./orders";
 import { createListing, inventory, publishOffer } from "./orders";
@@ -18,6 +18,22 @@ export function Seller({
   products: typeof seeds;
   refresh: () => Promise<void>;
 }) {
+  const [reference, setReference] = useState("");
+  const [alerts, setAlerts] = useState<Awaited<ReturnType<typeof salesAlerts>>>(
+    [],
+  );
+  const [alertError, setAlertError] = useState("");
+  async function refreshAlerts(id?: number) {
+    try {
+      setAlerts(await salesAlerts(id));
+      setAlertError("");
+    } catch {
+      setAlertError("Could not load seller updates.");
+    }
+  }
+  useEffect(() => {
+    refreshAlerts();
+  }, []);
   const [tab, setTab] = useState("Listings");
   const [offers, setOffers] = useState<Awaited<ReturnType<typeof inventory>>>();
   const [message, setMessage] = useState("");
@@ -33,6 +49,7 @@ export function Seller({
         {[
           "Listings",
           "Sales orders",
+          "Updates",
           "Reports",
           "Coupons",
           "Stock",
@@ -43,13 +60,48 @@ export function Seller({
             key={label}
             className="pb-2 aria-pressed:border-b-2 aria-pressed:text-blue-700"
             aria-pressed={tab === label}
-            onClick={() => setTab(label)}
+            onClick={() => {
+              setReference("");
+              setTab(label);
+              if (label === "Updates") refreshAlerts();
+            }}
           >
             {label}
+            {label === "Updates" && alerts.some((a) => !a.read)
+              ? " (" + alerts.filter((a) => !a.read).length + ")"
+              : ""}
           </button>
         ))}
       </div>
-      {tab === "Reviews" ? (
+      {tab === "Updates" ? (
+        <>
+          <button onClick={() => refreshAlerts()}>Refresh sales updates</button>
+          {alertError && <p role="alert">{alertError}</p>}
+          {!alerts.length && !alertError && <p>No sales updates yet.</p>}
+          {alerts.map((a) => (
+            <section key={a.id} className="border-t pt-3">
+              <h3>
+                {a.event} #{a.order.slice(0, 8)}
+              </h3>
+              <p>{new Date(a.date).toLocaleString("en-IN")}</p>
+              <div className="flex flex-wrap gap-4">
+                <button
+                  onClick={() => {
+                    setReference(a.order);
+                    setTab("Sales orders");
+                    refreshAlerts(a.id);
+                  }}
+                >
+                  View sale
+                </button>
+                {!a.read && (
+                  <button onClick={() => refreshAlerts(a.id)}>Mark read</button>
+                )}
+              </div>
+            </section>
+          ))}
+        </>
+      ) : tab === "Reviews" ? (
         <SellerReviews />
       ) : tab === "Questions" ? (
         <Questions />
@@ -66,7 +118,7 @@ export function Seller({
       ) : tab === "Reports" ? (
         <SalesReport />
       ) : tab === "Sales orders" ? (
-        <Fulfillment />
+        <Fulfillment reference={reference} />
       ) : (
         <>
           <NewListing
@@ -155,8 +207,8 @@ export function Seller({
   );
 }
 
-function Fulfillment() {
-  const [query, setQuery] = useState("");
+function Fulfillment({ reference }: { reference: string }) {
+  const [query, setQuery] = useState(reference);
   const [stage, setStage] = useState("All stages");
   const [orders, setOrders] =
     useState<Awaited<ReturnType<typeof sellerOrders>>>();

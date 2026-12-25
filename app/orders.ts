@@ -45,6 +45,17 @@ function db() {
  CREATE TABLE IF NOT EXISTS fulfillment(orderId TEXT,seller TEXT,stage INTEGER NOT NULL,tracking TEXT NOT NULL,PRIMARY KEY(orderId,seller));
  CREATE TABLE IF NOT EXISTS coupons(code TEXT PRIMARY KEY,seller TEXT,sku INTEGER,percent INTEGER,expires TEXT,enabled INTEGER DEFAULT 1);
  CREATE TABLE IF NOT EXISTS salePrices(orderId TEXT,sku INTEGER,price INTEGER NOT NULL,PRIMARY KEY(orderId,sku));
+ CREATE TABLE IF NOT EXISTS sellerAlerts(id INTEGER PRIMARY KEY,seller TEXT NOT NULL,orderId TEXT NOT NULL,event TEXT NOT NULL,created TEXT NOT NULL,seen INTEGER DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS sellerAlertQueue ON sellerAlerts(seller,id);
+ CREATE TRIGGER IF NOT EXISTS saleAlert AFTER INSERT ON orders BEGIN
+ INSERT INTO sellerAlerts(seller,orderId,event,created) SELECT DISTINCT seller,new.id,'New order',datetime('now') FROM allocations WHERE orderId=new.id;
+ END;
+ CREATE TRIGGER IF NOT EXISTS cancellationAlert AFTER UPDATE OF summary ON orders WHEN json_extract(new.summary,'$.cancelledAt') IS NOT NULL AND json_extract(old.summary,'$.cancelledAt') IS NULL BEGIN
+ INSERT INTO sellerAlerts(seller,orderId,event,created) SELECT DISTINCT seller,new.id,'Order cancelled',datetime('now') FROM allocations WHERE orderId=new.id;
+ END;
+ CREATE TRIGGER IF NOT EXISTS returnAlert AFTER INSERT ON returns BEGIN
+ INSERT INTO sellerAlerts(seller,orderId,event,created) SELECT seller,new.orderId,'Return requested',datetime('now') FROM allocations WHERE orderId=new.orderId AND sku=new.sku;
+ END;
  CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS defaultAddress(email TEXT PRIMARY KEY,addressId TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
@@ -1850,4 +1861,25 @@ export async function approvedReturnSlip(id: string, sku: number) {
     units: Number(row.units),
     reason: String(row.reason),
   };
+}
+
+export async function salesAlerts(readId?: number) {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  if (Number.isSafeInteger(readId))
+    db()
+      .prepare("UPDATE sellerAlerts SET seen=1 WHERE seller=? AND id=?")
+      .run(seller, readId!);
+  return db()
+    .prepare(
+      "SELECT * FROM sellerAlerts WHERE seller=? ORDER BY seen,id DESC LIMIT 100",
+    )
+    .all(seller)
+    .map((row) => ({
+      id: Number(row.id),
+      order: String(row.orderId),
+      event: String(row.event),
+      date: String(row.created).replace(" ", "T") + "Z",
+      read: Boolean(row.seen),
+    }));
 }

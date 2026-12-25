@@ -362,6 +362,12 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(buyer.getByText(/Demo order #/).first()).toBeVisible();
 
   await page.getByText("Refresh orders").click();
+  await page.getByRole("button", { name: /^Updates/ }).click();
+  await expect(page.getByRole("button", { name: "Updates (3)" })).toBeVisible();
+  await expect(page.getByText(/Order cancelled #/)).toBeVisible();
+  await page.getByText("View sale", { exact: true }).first().click();
+  await expect(page.getByText("1 of 2 orders")).toBeVisible();
+  await page.getByText("Clear sales filters").click();
   const slipPopup = page.waitForEvent("popup");
   await page.getByText("View packing slip").click();
   const slip = await slipPopup;
@@ -468,6 +474,9 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(buyer.getByText("Return: Requested")).toBeVisible();
   await page.getByText("Refresh orders").click();
   await expect(page.getByText("Damaged strap")).toBeVisible();
+  await page.getByRole("button", { name: /^Updates/ }).click();
+  await expect(page.getByText(/Return requested #/)).toBeVisible();
+  await page.getByText("View sale", { exact: true }).first().click();
   await page.getByText("Approve return").click();
   await expect(buyer.getByText("View return slip")).toHaveCount(0);
   await buyer.getByText("Refresh tracking").click();
@@ -793,6 +802,8 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(second.getByText("Publish answer")).toHaveCount(0);
   await second.getByText("Reviews", { exact: true }).click();
   await expect(second.getByText("No customer reviews yet.")).toBeVisible();
+  await second.getByRole("button", { name: "Updates", exact: true }).click();
+  await expect(second.getByText("No sales updates yet.")).toBeVisible();
   await second.getByText("Reports", { exact: true }).click();
   const empty = second.waitForEvent("download");
   await second.getByText("Download sales CSV").click();
