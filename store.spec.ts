@@ -36,3 +36,23 @@ test("desktop discovery and wishlist", async ({ page }) => {
   await page.getByText("Save for later").click();
   await expect(page.getByText("Your bag is empty.")).toBeVisible();
 });
+test("account bag survives sign out", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("article .card").first().click();
+  await page.getByText("Add to bag").click();
+  await page.getByLabel("Close", { exact: true }).click();
+  await page.getByLabel("Account", { exact: true }).click();
+  const email = crypto.randomUUID() + "@example.com";
+  await page.getByText("Create account").click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill("sample-password");
+  await page.getByText("Register", { exact: true }).click();
+  await page.getByText("Sign out").click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill("sample-password");
+  await page.getByText("Sign in", { exact: true }).click();
+  await expect(page.getByText(email)).toBeVisible();
+  await page.getByLabel("Close", { exact: true }).click();
+  await page.getByLabel("Shopping bag", { exact: true }).click();
+  await expect(page.getByText("Checkout", { exact: true })).toBeVisible();
+});

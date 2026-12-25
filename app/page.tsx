@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 
 import { products, money, type Bag } from "./catalog";
+import { Account } from "./account";
+import { currentCustomer } from "./orders";
 import { Checkout, History } from "./checkout";
 const categories = [
   "All categories",
@@ -57,19 +59,34 @@ export default function Store() {
   const [sort, setSort] = useState("Featured");
   const dialog = useRef<HTMLDialogElement>(null);
   const listing = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const data = localStorage.getItem("vistora-v1");
-    if (data) {
-      const state = JSON.parse(data);
-      setSaved(state.saved);
-      setBag(state.bag);
+  const [email, setEmail] = useState("");
+  function loadCustomer(user: string, merge = false) {
+    const key = "vistora-v1" + (user ? ":" + user : "");
+    const data = JSON.parse(
+      localStorage.getItem(key) || '{"saved":[],"bag":{}}',
+    );
+    if (merge) {
+      data.saved = [...new Set([...data.saved, ...saved])];
+      for (const [id, n] of Object.entries(bag))
+        data.bag[id] = Math.min(99, (data.bag[id] || 0) + n);
+      localStorage.setItem(key, JSON.stringify(data));
+      localStorage.removeItem("vistora-v1");
     }
+    setEmail(user);
+    setSaved(data.saved);
+    setBag(data.bag);
     setReady(true);
+  }
+  useEffect(() => {
+    currentCustomer().then((user) => loadCustomer(user));
   }, []);
   useEffect(() => {
     if (ready)
-      localStorage.setItem("vistora-v1", JSON.stringify({ saved, bag }));
-  }, [ready, saved, bag]);
+      localStorage.setItem(
+        "vistora-v1" + (email ? ":" + email : ""),
+        JSON.stringify({ saved, bag }),
+      );
+  }, [ready, email, saved, bag]);
   function open(name: string) {
     setMenu(false);
     setPanel(name);
@@ -85,7 +102,10 @@ export default function Store() {
     );
   }
   function change(id: number, delta: number) {
-    setBag((old) => ({ ...old, [id]: Math.max(0, (old[id] || 0) + delta) }));
+    setBag((old) => ({
+      ...old,
+      [id]: Math.min(99, Math.max(0, (old[id] || 0) + delta)),
+    }));
   }
   function favorite(id: number) {
     const liked = saved.includes(id);
@@ -316,10 +336,10 @@ export default function Store() {
           )}
           {panel === "Account" && (
             <>
-              <p>
-                Shopping as a guest. Your saved items and bag are stored in this
-                browser.
-              </p>
+              <Account
+                email={email}
+                changed={(user) => loadCustomer(user, !!user)}
+              />
               <button onClick={() => open("My orders")}>
                 My orders <ArrowRight />
               </button>
@@ -397,7 +417,8 @@ export default function Store() {
                   )}
                 </h3>
                 <button className="primary" onClick={() => open("Checkout")}>
-                  Guest checkout <ArrowRight size={18} />
+                  {email ? "Checkout" : "Guest checkout"}{" "}
+                  <ArrowRight size={18} />
                 </button>
               </>
             ) : (
