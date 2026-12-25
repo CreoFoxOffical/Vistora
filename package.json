@@ -15,5 +15,8 @@
     "build": "next build --webpack",
     "start": "next start"
   },
-  "name": "vistora"
+  "name": "vistora",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  }
 }

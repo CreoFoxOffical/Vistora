@@ -15,51 +15,8 @@ import {
   Plus,
 } from "lucide-react";
 
-const products = [
-  {
-    name: "Smart Watch",
-    category: "Electronics",
-    price: 2499,
-    rating: 4.5,
-    reviews: 128,
-    description:
-      "A midnight black watch with a flexible band and a clean analog display.",
-  },
-  {
-    name: "Everyday Sneakers",
-    category: "Fashion",
-    price: 1899,
-    rating: 4.3,
-    reviews: 246,
-    description: "Soft neutral layers and breathable mesh for everyday walks.",
-  },
-  {
-    name: "Ceramic Table Lamp",
-    category: "Home & Living",
-    price: 1499,
-    rating: 4.7,
-    reviews: 92,
-    description: "A warm mushroom silhouette for your desk or bedside table.",
-  },
-  {
-    name: "Classic Backpack",
-    category: "Accessories",
-    price: 1299,
-    rating: 4.6,
-    reviews: 183,
-    description:
-      "Sage green canvas with contrast tabs and a roomy front pocket.",
-  },
-  {
-    name: "Wireless Headphones",
-    category: "Electronics",
-    price: 4999,
-    rating: 4.8,
-    reviews: 321,
-    description:
-      "Over-ear headphones with padded cushions and a brushed silver finish.",
-  },
-];
+import { products, money, type Bag } from "./catalog";
+import { Checkout, History } from "./checkout";
 const categories = [
   "All categories",
   ...new Set(products.map((p) => p.category)),
@@ -87,9 +44,6 @@ const slides = [
     2,
   ],
 ] as const;
-const money = (value: number) => "₹" + value.toLocaleString("en-IN");
-type Bag = Record<number, number>;
-
 export default function Store() {
   const [slide, setSlide] = useState(0);
   const [section, setSection] = useState("Trending now");
@@ -348,12 +302,27 @@ export default function Store() {
               <X />
             </button>
           </div>
+          {panel === "Checkout" && (
+            <Checkout
+              bag={bag}
+              finish={() => {
+                setBag({});
+                open("Order confirmed");
+              }}
+            />
+          )}
+          {(panel === "Order confirmed" || panel === "My orders") && (
+            <History />
+          )}
           {panel === "Account" && (
             <>
               <p>
                 Shopping as a guest. Your saved items and bag are stored in this
                 browser.
               </p>
+              <button onClick={() => open("My orders")}>
+                My orders <ArrowRight />
+              </button>
               <button onClick={() => browse("Wishlist")}>
                 Wishlist ({saved.length}) <ArrowRight />
               </button>
@@ -390,7 +359,15 @@ export default function Store() {
                         <img width="70" src={"/" + i + ".webp"} alt="" />
                         <div>
                           {p.name}
-                          <br />
+                          <button
+                            className="text-xs text-blue-700"
+                            onClick={() => {
+                              setSaved([...new Set([...saved, i])]);
+                              change(i, -bag[i]);
+                            }}
+                          >
+                            Save for later
+                          </button>
                           {money(p.price * bag[i])}
                         </div>
                         <button
@@ -419,7 +396,9 @@ export default function Store() {
                     ),
                   )}
                 </h3>
-                <p>Sample catalog · Checkout unavailable</p>
+                <button className="primary" onClick={() => open("Checkout")}>
+                  Guest checkout <ArrowRight size={18} />
+                </button>
               </>
             ) : (
               <p>Your bag is empty.</p>
