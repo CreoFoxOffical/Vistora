@@ -233,6 +233,12 @@ export function History({
   refresh,
   ...props
 }: ReorderProps & { refresh: () => Promise<void> }) {
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("All orders");
+  function resetConfirmation() {
+    setConfirmId("");
+    setMessage("");
+  }
   const [confirmId, setConfirmId] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -246,6 +252,24 @@ export function History({
   if (failed) return <p role="alert">Could not load orders.</p>;
   if (!orders) return <p>Loading orders…</p>;
   if (!orders.length) return <p>No orders yet.</p>;
+  const term = query.trim().toLowerCase().replace(/^#/, "");
+  const visible = orders.filter((order) => {
+    const matches =
+      order.id.toLowerCase().startsWith(term) ||
+      order.items.some((item) => item.toLowerCase().includes(term)) ||
+      order.shipments?.some((line) =>
+        line.tracking.toLowerCase().includes(term),
+      );
+    if (!matches) return false;
+    if (status === "All orders") return true;
+    if (order.cancelledAt) return status === "Cancelled";
+    if (status === "Returns")
+      return order.shipments?.some((line) => line.request);
+    if (!order.shipments?.length) return status === deliveryStages[0];
+    return order.shipments.some(
+      (line) => deliveryStages[line.stage] === status,
+    );
+  });
   return (
     <>
       {message && <p role="status">{message}</p>}
@@ -265,7 +289,55 @@ export function History({
       >
         Refresh tracking
       </button>
-      {orders.map((order) => (
+      <div className="space-y-3">
+        <label>
+          Search orders
+          <input
+            className="block w-full rounded-lg border p-2"
+            type="search"
+            placeholder="Product, order number or tracking reference"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              resetConfirmation();
+            }}
+          />
+        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <select
+            aria-label="Order status"
+            className="border rounded-lg p-2"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              resetConfirmation();
+            }}
+          >
+            {["All orders", ...deliveryStages, "Cancelled", "Returns"].map(
+              (label) => (
+                <option key={label}>{label}</option>
+              ),
+            )}
+          </select>
+          {(query || status !== "All orders") && (
+            <button
+              onClick={() => {
+                setQuery("");
+                setStatus("All orders");
+                resetConfirmation();
+              }}
+            >
+              Clear order filters
+            </button>
+          )}
+        </div>
+        <p aria-live="polite">
+          {visible.length
+            ? visible.length + (visible.length === 1 ? " order" : " orders")
+            : "No matching orders."}
+        </p>
+      </div>
+      {visible.map((order) => (
         <section key={order.id} className="border-t pt-4">
           <h3>Demo order #{order.id.slice(0, 8)}</h3>
           <p>{new Date(order.date).toLocaleDateString("en-IN")}</p>

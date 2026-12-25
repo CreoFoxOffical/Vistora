@@ -300,7 +300,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   );
   await expect(buyer.locator("details time")).toHaveCount(4);
   await buyer.getByText("Write a review").click();
-  await buyer.getByRole("combobox").selectOption("4");
+  await buyer.locator("select[name=rating]").selectOption("4");
   await buyer
     .getByLabel("Public review")
     .fill("Comfortable watch with a clear dial");
@@ -364,6 +364,21 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.getByText("Order updates", { exact: true }).click();
   await expect(buyer.getByText("All caught up.")).toBeVisible();
   await buyer.getByText("My orders").click();
+  await expect(buyer.getByText("Return: Received")).toBeVisible();
+  const search = buyer.getByLabel("Search orders");
+  const status = buyer.getByLabel("Order status", { exact: true });
+  await search.fill("smart watch");
+  await status.selectOption("Returns");
+  await expect(buyer.getByText(/Demo order #/)).toHaveCount(1);
+  const order = await buyer.getByText(/Demo order #/).innerText();
+  await search.fill(order.slice(order.indexOf("#")));
+  await expect(buyer.getByText("Return: Received")).toBeVisible();
+  await status.selectOption("Cancelled");
+  await expect(buyer.getByText("No matching orders.")).toBeVisible();
+  await buyer.getByText("Clear order filters").click();
+  await expect(buyer.getByText(/Demo order #/)).toHaveCount(2);
+  await search.fill("DEMO-451");
+  await expect(buyer.getByText(/Demo order #/)).toHaveCount(1);
   await expect(buyer.getByText("Return: Received")).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "Account", exact: true }).click();
