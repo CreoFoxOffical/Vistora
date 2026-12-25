@@ -56,6 +56,8 @@ export default function Store() {
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState(false);
   const [panel, setPanel] = useState("");
+  const imageFor = (id: number) =>
+    id < initialProducts.length ? "/" + id + ".webp" : "/listing/" + id;
   const [active, setActive] = useState(0);
   const [saved, setSaved] = useState<number[]>([]);
   const [bag, setBag] = useState<Bag>({});
@@ -115,7 +117,7 @@ export default function Store() {
     return () => window.removeEventListener("focus", refresh);
   }, []);
   function edit(operation: Edit) {
-    const next = editShopping({ saved, bag }, operation);
+    const next = editShopping({ saved, bag }, operation, products.length);
     applyState(next);
     if (email)
       enqueue(async () => {
@@ -327,7 +329,7 @@ export default function Store() {
                     open("Product details");
                   }}
                 >
-                  <img alt="" src={"/" + p.id + ".webp"} />
+                  <img alt="" src={imageFor(p.id)} />
                   {p.name}
                   <span>
                     <Star size={15} fill="orange" stroke="orange" />
@@ -380,7 +382,7 @@ export default function Store() {
             <History refresh={refreshCatalog} />
           )}
           {panel === "Seller center" && seller === email && (
-            <Seller refresh={refreshCatalog} />
+            <Seller products={products} refresh={refreshCatalog} />
           )}
           {panel === "Account" && (
             <>
@@ -406,7 +408,7 @@ export default function Store() {
           )}
           {panel === "Product details" && (
             <>
-              <img src={"/" + active + ".webp"} alt={product.name} />
+              <img src={imageFor(active)} alt={product.name} />
               <h3>
                 {product.name} · {money(product.price)}
               </h3>
@@ -415,7 +417,9 @@ export default function Store() {
               <div className="flex gap-4">
                 <button
                   className="primary"
-                  disabled={!product.stock || bag[active] >= product.stock}
+                  disabled={
+                    !ready || !product.stock || bag[active] >= product.stock
+                  }
                   onClick={() => {
                     if (!ready) return;
                     change(active, 1);
@@ -436,7 +440,7 @@ export default function Store() {
                   (p, i) =>
                     bag[i] > 0 && (
                       <div key={i} className="flex items-center gap-3">
-                        <img width="70" src={"/" + i + ".webp"} alt="" />
+                        <img width="70" src={imageFor(i)} alt="" />
                         <div>
                           {p.name}
                           <button

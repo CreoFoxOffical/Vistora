@@ -1,4 +1,5 @@
 "use server";
+import sharp from "sharp";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { cookies } from "next/headers";
@@ -16,10 +17,13 @@ function db() {
   if (!database) {
     mkdirSync(".data", { recursive: true });
     database = new DatabaseSync(
-      process.env.VISTORA_TEST === "1" ? ":memory:" : ".data/store.sqlite",
+      process.env.VISTORA_TEST === "1"
+        ? ".data/test-" + process.pid + ".sqlite"
+        : ".data/store.sqlite",
     );
     database.exec(`CREATE TABLE IF NOT EXISTS orders(
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS listings(sku INTEGER PRIMARY KEY,seller TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,description TEXT NOT NULL,image BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
  CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
@@ -128,6 +132,7 @@ async function owner() {
 export type Receipt = {
   cancelledAt?: string;
   shipments?: {
+    name: string;
     reviewed?: boolean;
     request: ReturnInfo | null;
     sku: number;
@@ -154,6 +159,7 @@ export async function historyForGuest(): Promise<Receipt[]> {
         )
         .all(receipt.id)
         .map((r) => ({
+          name: catalogItems()[Number(r.sku)].name,
           sku: Number(r.sku),
           stage: Number(r.stage),
           tracking: String(r.tracking),
@@ -185,7 +191,7 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
   const selected = new Map<number, Offer>();
   for (const [key, n] of Object.entries(bag)) {
     if (n === 0) continue;
-    const p = products[Number(key)];
+    const p = catalogItems()[Number(key)];
     if (
       !p ||
       String(Number(key)) !== key ||
@@ -285,14 +291,14 @@ export async function updateShopping(
   let state = readShopping(email);
   if ("merge" in operation) {
     const incoming = operation.merge;
-    products.forEach((_, id) => {
+    catalogItems().forEach((_, id) => {
       if (incoming.saved.includes(id) && !state.saved.includes(id))
         state.saved.push(id);
       const n = incoming.bag[id];
       if (Number.isSafeInteger(n) && n > 0)
         state.bag[id] = Math.min(99, (state.bag[id] || 0) + n);
     });
-  } else state = editShopping(state, operation);
+  } else state = editShopping(state, operation, catalogItems().length);
   writeShopping(email, state);
   return state;
 }
@@ -369,7 +375,7 @@ export async function storefront() {
   const seller = await sellerEmail();
   return {
     seller,
-    items: products.map((p, sku) => {
+    items: catalogItems().map((p, sku) => {
       const offer = bestOffer(sku);
       const stats = db()
         .prepare(
@@ -407,7 +413,7 @@ export async function publishOffer(form: FormData) {
   );
   if (
     ![sku, price, stock].every(Number.isSafeInteger) ||
-    !products[sku] ||
+    !catalogItems()[sku] ||
     price < 1 ||
     price > 10000000 ||
     stock < 0 ||
@@ -459,7 +465,9 @@ export async function sellerOrders() {
       sku: Number(row.sku),
       request: returnInfo(id, Number(row.sku)),
     });
-    shipment.items.push(row.units + " × " + products[Number(row.sku)].name);
+    shipment.items.push(
+      row.units + " × " + catalogItems()[Number(row.sku)].name,
+    );
     groups.set(id, shipment);
   }
   return [...groups.values()];
@@ -587,4 +595,82 @@ export async function productReviews(sku: number) {
     )
     .all(sku)
     .map((row) => ({ rating: Number(row.rating), body: String(row.body) }));
+}
+
+function catalogItems() {
+  const listings = db()
+    .prepare("SELECT name,description,category FROM listings ORDER BY sku")
+    .all();
+  return [
+    ...products,
+    ...listings.map((row) => ({
+      name: String(row.name),
+      description: String(row.description),
+      category: String(row.category),
+      price: 0,
+      rating: 0,
+      reviews: 0,
+    })),
+  ];
+}
+
+export async function listingPhoto(id: number) {
+  const row = db().prepare("SELECT image FROM listings WHERE sku=?").get(id);
+  return row ? new Uint8Array(row.image as Uint8Array) : null;
+}
+
+export async function createListing(form: FormData) {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  const name = String(form.get("name") ?? "").trim();
+  const category = String(form.get("category") ?? "");
+  const description = String(form.get("description") ?? "").trim();
+  const price = Number(form.get("price"));
+  const stock = Number(form.get("stock"));
+  if (
+    !name ||
+    name.length > 90 ||
+    !description ||
+    description.length > 1200 ||
+    !products.some((p) => p.category === category)
+  )
+    return "Check the name, category and description.";
+  if (
+    !Number.isSafeInteger(price) ||
+    price < 1 ||
+    price > 10000000 ||
+    !Number.isSafeInteger(stock) ||
+    stock < 1 ||
+    stock > 100000
+  )
+    return "Enter a valid price and stock.";
+  const file = form.get("photo");
+  if (!(file instanceof File) || file.size > 800000)
+    return "Choose a photo under 800 KB.";
+  let photo: Buffer;
+  try {
+    const image = sharp(Buffer.from(await file.arrayBuffer()), {
+      limitInputPixels: 16000000,
+    });
+    const meta = await image.metadata();
+    if (!["jpeg", "png", "webp"].includes(meta.format))
+      return "Use JPEG, PNG or WebP.";
+    photo = await image
+      .rotate()
+      .resize(900, 900, { fit: "contain", background: "#f5f5f5" })
+      .webp({ quality: 85 })
+      .toBuffer();
+  } catch {
+    return "Unable to read this image.";
+  }
+  return transaction(() => {
+    const sku = catalogItems().length;
+    db()
+      .prepare("INSERT INTO listings VALUES (?,?,?,?,?,?)")
+      .run(sku, seller, name, category, description, photo);
+    db()
+      .prepare("INSERT INTO offers VALUES (?,?,?,?)")
+      .run(seller, sku, price, stock);
+    return "";
+  });
 }

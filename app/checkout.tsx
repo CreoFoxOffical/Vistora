@@ -1,5 +1,5 @@
 import { ReviewForm } from "./reviews";
-import { deliveryStages, products as catalog } from "./catalog";
+import { deliveryStages } from "./catalog";
 import { ReturnPanel } from "./returns";
 import { useState, useEffect } from "react";
 import { money, products as initialProducts, type Bag } from "./catalog";
@@ -183,7 +183,7 @@ export function History({ refresh }: { refresh: () => Promise<void> }) {
                 order.shipments.map((line) => (
                   <div key={line.sku} className="my-3">
                     <p>
-                      {catalog[line.sku].name} - {deliveryStages[line.stage]}{" "}
+                      {line.name} - {deliveryStages[line.stage]}{" "}
                       {line.tracking && " - Tracking " + line.tracking}
                     </p>
                     {line.stage === 3 &&

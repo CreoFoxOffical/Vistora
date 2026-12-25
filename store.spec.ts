@@ -235,5 +235,52 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByLabel("Account", { exact: true }).click();
   await page.getByText("Seller center").click();
   await expect(item.locator('[name="stock"]')).toHaveValue("3");
+  await page.getByText("Add product", { exact: true }).click();
+  const form = page.locator("details form");
+  await form.getByLabel("Product name").fill("Trail Timer");
+  await form.getByLabel("Description").fill("An easy to read sports timer");
+  await form.getByLabel("Product photo").setInputFiles("public/0.webp");
+  await form.getByLabel("Unit price").fill("1530");
+  await form.getByLabel("Opening stock").fill("6");
+  await form.getByText("Publish product").click();
+  await expect(form.getByText("Product published.")).toBeVisible();
+  await buyer.goto("/");
+  await buyer.getByLabel("Search products").fill("Trail Timer");
+  const card = buyer.locator("article .card");
+  await expect(card).toHaveCount(1);
+  await expect(card.locator("img")).toHaveJSProperty("complete", true);
+  await expect
+    .poll(() =>
+      card
+        .locator("img")
+        .evaluate((img) => (img as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await card.click();
+  await expect(buyer.getByText("An easy to read sports timer")).toBeVisible();
+  await buyer.getByText("Add to bag").click();
+  await buyer.getByText("Guest checkout").click();
+  for (const [name, value] of Object.entries({
+    Name: "Guest",
+    Street: "Demo street",
+    Phone: "9876543210",
+    PIN: "123456",
+    City: "Demo city",
+    State: "Demo state",
+  })) {
+    await buyer.locator('input[name="' + name + '"]').fill(value);
+  }
+
+  await buyer.getByText("Place demo order").click();
+  await expect(buyer.getByText(/Trail Timer.*Confirmed/)).toBeVisible();
+  await page.reload();
+  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByText("Seller center").click();
+  await expect(
+    page
+      .locator("form")
+      .filter({ hasText: "Trail Timer" })
+      .locator('[name="stock"]'),
+  ).toHaveValue("5");
   await buyer.close();
 });

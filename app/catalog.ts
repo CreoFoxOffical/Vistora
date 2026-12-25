@@ -52,9 +52,14 @@ export type Edit = {
   action: "add" | "subtract" | "later" | "save" | "unsave";
 };
 
-export function editShopping(state: Shopping, edit: Edit): Shopping {
+export function editShopping(
+  state: Shopping,
+  edit: Edit,
+  count = products.length,
+): Shopping {
   const { id, action } = edit;
-  if (!Number.isInteger(id) || !products[id]) throw Error("Unknown item");
+  if (!Number.isInteger(id) || id < 0 || id >= count)
+    throw Error("Unknown item");
   const saved = new Set(state.saved);
   const bag = { ...state.bag };
   const quantity = bag[id] || 0;
