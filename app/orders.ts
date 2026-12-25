@@ -21,6 +21,7 @@ function db() {
     database.exec(`CREATE TABLE IF NOT EXISTS orders(
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
+ CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS fulfillment(orderId TEXT,seller TEXT,stage INTEGER NOT NULL,tracking TEXT NOT NULL,PRIMARY KEY(orderId,seller));
  CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
@@ -127,6 +128,7 @@ async function owner() {
 export type Receipt = {
   cancelledAt?: string;
   shipments?: {
+    reviewed?: boolean;
     request: ReturnInfo | null;
     sku: number;
     stage: number;
@@ -148,13 +150,14 @@ export async function historyForGuest(): Promise<Receipt[]> {
       const receipt: Receipt = JSON.parse(String(row.summary));
       receipt.shipments = db()
         .prepare(
-          `SELECT sku,coalesce(stage,0) AS stage,coalesce(tracking,'') AS tracking FROM allocations LEFT JOIN fulfillment USING(orderId,seller) WHERE orderId=?`,
+          `SELECT sku,rating,coalesce(stage,0) AS stage,coalesce(tracking,'') AS tracking FROM allocations LEFT JOIN fulfillment USING(orderId,seller) LEFT JOIN reviews USING(orderId,sku) WHERE orderId=?`,
         )
         .all(receipt.id)
         .map((r) => ({
           sku: Number(r.sku),
           stage: Number(r.stage),
           tracking: String(r.tracking),
+          reviewed: !!r.rating,
           request: returnInfo(receipt.id, Number(r.sku)),
         }));
       return receipt;
@@ -368,8 +371,16 @@ export async function storefront() {
     seller,
     items: products.map((p, sku) => {
       const offer = bestOffer(sku);
+      const stats = db()
+        .prepare(
+          "SELECT count(*) AS count,avg(rating) AS average FROM reviews WHERE sku=?",
+        )
+        .get(sku)!;
+
       return {
         ...p,
+        rating: Number(Number(stats.average).toFixed(1)),
+        reviews: Number(stats.count),
         price: offer?.price ?? p.price,
         stock: offer?.stock ?? 99,
       };
@@ -539,4 +550,41 @@ export async function reviewReturn(id: string, sku: number, status: string) {
         .run(id, sku, seller, seller, sku);
     return true;
   });
+}
+
+export async function postReview(
+  id: string,
+  sku: number,
+  rating: number,
+  body: string,
+) {
+  const guest = await owner();
+  if (
+    !guest ||
+    !Number.isInteger(rating) ||
+    rating < 1 ||
+    rating > 5 ||
+    typeof body !== "string" ||
+    !body.trim() ||
+    body.length > 600
+  )
+    return false;
+  return (
+    db()
+      .prepare(
+        `INSERT OR IGNORE INTO reviews
+ SELECT a.orderId,a.sku,?,? FROM allocations a JOIN orders o ON o.id=a.orderId
+ JOIN fulfillment f USING(orderId,seller) WHERE a.orderId=? AND a.sku=? AND o.guest=? AND f.stage=3 AND json_extract(o.summary,'$.cancelledAt') IS NULL`,
+      )
+      .run(rating, body.trim(), id, sku, guest).changes === 1
+  );
+}
+
+export async function productReviews(sku: number) {
+  return db()
+    .prepare(
+      "SELECT rating,body FROM reviews WHERE sku=? ORDER BY rowid DESC LIMIT 50",
+    )
+    .all(sku)
+    .map((row) => ({ rating: Number(row.rating), body: String(row.body) }));
 }

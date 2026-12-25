@@ -1,3 +1,4 @@
+import { ReviewForm } from "./reviews";
 import { deliveryStages, products as catalog } from "./catalog";
 import { ReturnPanel } from "./returns";
 import { useState, useEffect } from "react";
@@ -146,7 +147,7 @@ export function Checkout({
   );
 }
 
-export function History() {
+export function History({ refresh }: { refresh: () => Promise<void> }) {
   const [confirmId, setConfirmId] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -185,6 +186,19 @@ export function History() {
                       {catalog[line.sku].name} - {deliveryStages[line.stage]}{" "}
                       {line.tracking && " - Tracking " + line.tracking}
                     </p>
+                    {line.stage === 3 &&
+                      (line.reviewed ? (
+                        <p>Review published</p>
+                      ) : (
+                        <ReviewForm
+                          id={order.id}
+                          sku={line.sku}
+                          done={async () => {
+                            setOrders(await historyForGuest());
+                            await refresh();
+                          }}
+                        />
+                      ))}
                     {line.stage === 3 && (
                       <ReturnPanel
                         id={order.id}

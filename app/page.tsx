@@ -21,6 +21,7 @@ import { products as initialProducts, money, type Bag } from "./catalog";
 import { Account } from "./account";
 import { editShopping, type Edit, type Shopping } from "./catalog";
 import { shoppingSession, updateShopping } from "./orders";
+import { ProductReviews } from "./reviews";
 import { Checkout, History } from "./checkout";
 const categories = [
   "All categories",
@@ -330,7 +331,9 @@ export default function Store() {
                   {p.name}
                   <span>
                     <Star size={15} fill="orange" stroke="orange" />
-                    {p.rating} ({p.reviews})
+                    {p.reviews
+                      ? p.rating + " (" + p.reviews + ")"
+                      : "No reviews yet"}
                   </span>
                   <b>
                     {money(p.price)} {p.stock === 0 && " � Sold out"}
@@ -374,7 +377,7 @@ export default function Store() {
             />
           )}
           {(panel === "Order confirmed" || panel === "My orders") && (
-            <History />
+            <History refresh={refreshCatalog} />
           )}
           {panel === "Seller center" && seller === email && (
             <Seller refresh={refreshCatalog} />
@@ -423,6 +426,7 @@ export default function Store() {
                 </button>
                 {favorite(active)}
               </div>
+              <ProductReviews key={active} sku={active} />
             </>
           )}
           {panel === "Shopping bag" &&

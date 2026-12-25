@@ -202,6 +202,22 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.getByLabel("Account", { exact: true }).click();
   await buyer.getByText("My orders").click();
   await expect(buyer.getByText(/Delivered.*DEMO-451/)).toBeVisible();
+  await buyer.getByText("Write a review").click();
+  await buyer.getByRole("combobox").selectOption("4");
+  await buyer
+    .getByLabel("Public review")
+    .fill("Comfortable watch with a clear dial");
+  await buyer.getByText("Publish review").click();
+  await expect(buyer.getByText("Review published")).toBeVisible();
+  const reader = await browser.newPage();
+  await reader.goto("/");
+  await expect(reader.locator("article").first()).toContainText("4 (1)");
+  await reader.locator("article .card").first().click();
+  await expect(reader.getByText(/Verified purchase/)).toBeVisible();
+  await expect(
+    reader.getByText("Comfortable watch with a clear dial"),
+  ).toBeVisible();
+  await reader.close();
   await buyer.getByText("Request return").click();
   await buyer.getByLabel("Reason for return").fill("Damaged strap");
   await buyer.getByText("Submit return").click();
