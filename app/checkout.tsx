@@ -1,14 +1,16 @@
 import { useState, useEffect } from "react";
-import { money, products, type Bag } from "./catalog";
+import { money, products as initialProducts, type Bag } from "./catalog";
 import { cancelOrder } from "./orders";
 import { addressBook, removeAddress, type Address } from "./orders";
 import { placeOrder, historyForGuest, type Receipt } from "./orders";
 
 export function Checkout({
+  products,
   bag,
   finish,
   customer,
 }: {
+  products: typeof initialProducts;
   customer: string;
   bag: Bag;
   finish: () => void;
@@ -39,11 +41,11 @@ export function Checkout({
         if (pending) return;
         setPending(true);
         try {
-          const message = await placeOrder(
-            id,
-            bag,
-            new FormData(e.currentTarget),
+          const details = new FormData(e.currentTarget);
+          products.forEach((p, id) =>
+            details.set("price" + id, String(p.price)),
           );
+          const message = await placeOrder(id, bag, details);
           if (message) setError(message);
           else finish();
         } catch {

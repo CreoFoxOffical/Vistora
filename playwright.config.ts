@@ -4,6 +4,6 @@ export default defineConfig({
   webServer: {
     command: "npm run start -- -p 3142",
     url: "http://localhost:3142",
-    env: { VISTORA_TEST: "1" },
+    env: { VISTORA_TEST: "1", VISTORA_SELLERS: "seller@example.com" },
   },
 });

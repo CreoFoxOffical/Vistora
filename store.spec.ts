@@ -114,3 +114,56 @@ test("account bag survives sign out", async ({ page }) => {
   await page.getByText("Remove saved address").click();
   await expect(page.getByLabel("Saved addresses")).toHaveCount(0);
 });
+test("seller offer reaches buyers", async ({ page, browser }) => {
+  await page.goto("/");
+  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByText("Create account").click();
+  await page.getByLabel("Email", { exact: true }).fill("seller@example.com");
+  await page.getByLabel("Password", { exact: true }).fill("sample-password");
+  await page.getByText("Register", { exact: true }).click();
+  await page.getByText("Seller center").click();
+  const item = page.locator("form").filter({ hasText: "Smart Watch" });
+  await item.locator('[name="price"]').fill("2121");
+  await item.locator('[name="stock"]').fill("0");
+  await item.getByText("Save offer").click();
+  await expect(page.getByText("Smart Watch updated.")).toBeVisible();
+  const buyer = await browser.newPage();
+  await buyer.goto("/");
+  await expect(buyer.locator("article").first()).toContainText("Sold out");
+  await buyer.locator("article .card").first().click();
+  await expect(buyer.getByText("Add to bag")).toBeDisabled();
+  await item.locator('[name="stock"]').fill("3");
+  await item.getByText("Save offer").click();
+  await expect(item.getByText("Save offer")).toBeEnabled();
+  await buyer.reload();
+  await expect(buyer.locator("article").first()).toContainText("2,121");
+  await buyer.locator("article .card").first().click();
+  await expect(buyer.getByText("3 available")).toBeVisible();
+  await buyer.getByText("Add to bag").click();
+  await buyer.getByText("Guest checkout").click();
+  for (const [name, value] of Object.entries({
+    Name: "Guest",
+    Street: "Demo street",
+    Phone: "9876543210",
+    PIN: "123456",
+    City: "Demo city",
+    State: "Demo state",
+  })) {
+    await buyer.locator('input[name="' + name + '"]').fill(value);
+  }
+
+  await buyer.getByText("Place demo order").click();
+  await expect(buyer.getByText(/Demo order #/)).toBeVisible();
+  await page.reload();
+  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByText("Seller center").click();
+  await expect(item.locator('[name="stock"]')).toHaveValue("2");
+  await buyer.getByText("Cancel order", { exact: true }).click();
+  await buyer.getByText("Confirm cancellation").click();
+  await expect(buyer.getByText(/Cancelled on/)).toBeVisible();
+  await page.reload();
+  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByText("Seller center").click();
+  await expect(item.locator('[name="stock"]')).toHaveValue("3");
+  await buyer.close();
+});

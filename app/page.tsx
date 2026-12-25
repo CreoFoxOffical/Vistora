@@ -15,14 +15,16 @@ import {
   Plus,
 } from "lucide-react";
 
-import { products, money, type Bag } from "./catalog";
+import { Seller } from "./seller";
+import { storefront } from "./orders";
+import { products as initialProducts, money, type Bag } from "./catalog";
 import { Account } from "./account";
 import { editShopping, type Edit, type Shopping } from "./catalog";
 import { shoppingSession, updateShopping } from "./orders";
 import { Checkout, History } from "./checkout";
 const categories = [
   "All categories",
-  ...new Set(products.map((p) => p.category)),
+  ...new Set(initialProducts.map((p) => p.category)),
 ];
 const slides = [
   [
@@ -60,6 +62,15 @@ export default function Store() {
   const [sort, setSort] = useState("Featured");
   const dialog = useRef<HTMLDialogElement>(null);
   const listing = useRef<HTMLElement>(null);
+  const [products, setProducts] = useState(() =>
+    initialProducts.map((p) => ({ ...p, stock: 99 })),
+  );
+  const [seller, setSeller] = useState("");
+  async function refreshCatalog() {
+    const catalog = await storefront();
+    setProducts(catalog.items);
+    setSeller(catalog.seller);
+  }
   const [email, setEmail] = useState("");
   const [syncError, setSyncError] = useState("");
   const queue = useRef(Promise.resolve());
@@ -80,6 +91,7 @@ export default function Store() {
   function loadCustomer(mergeGuest = false) {
     return enqueue(async () => {
       const { email: user, state } = await shoppingSession();
+      await refreshCatalog();
       const key = "vistora-v1" + (user ? ":" + user : "");
       let next = state ?? { bag: {}, saved: [] };
       for (const source of user && mergeGuest ? [key, "vistora-v1"] : [key]) {
@@ -320,7 +332,9 @@ export default function Store() {
                     <Star size={15} fill="orange" stroke="orange" />
                     {p.rating} ({p.reviews})
                   </span>
-                  <b>{money(p.price)}</b>
+                  <b>
+                    {money(p.price)} {p.stock === 0 && " � Sold out"}
+                  </b>
                 </button>
               </article>
             ))}
@@ -348,6 +362,7 @@ export default function Store() {
           </div>
           {panel === "Checkout" && (
             <Checkout
+              products={products}
               customer={email}
               bag={bag}
               finish={() => {
@@ -361,6 +376,9 @@ export default function Store() {
           {(panel === "Order confirmed" || panel === "My orders") && (
             <History />
           )}
+          {panel === "Seller center" && seller === email && (
+            <Seller refresh={refreshCatalog} />
+          )}
           {panel === "Account" && (
             <>
               <Account
@@ -370,6 +388,11 @@ export default function Store() {
                   return loadCustomer(true);
                 }}
               />
+              {email && email === seller && (
+                <button onClick={() => open("Seller center")}>
+                  Seller center <ArrowRight />
+                </button>
+              )}
               <button onClick={() => open("My orders")}>
                 My orders <ArrowRight />
               </button>
@@ -385,9 +408,11 @@ export default function Store() {
                 {product.name} · {money(product.price)}
               </h3>
               <p>{product.description}</p>
+              <p>{product.stock} available</p>
               <div className="flex gap-4">
                 <button
                   className="primary"
+                  disabled={!product.stock || bag[active] >= product.stock}
                   onClick={() => {
                     if (!ready) return;
                     change(active, 1);

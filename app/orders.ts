@@ -20,6 +20,8 @@ function db() {
     );
     database.exec(`CREATE TABLE IF NOT EXISTS orders(
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
+ CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
  CREATE TABLE IF NOT EXISTS shopping(email TEXT PRIMARY KEY, contents TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS customers(email TEXT PRIMARY KEY,password TEXT NOT NULL);
@@ -155,6 +157,7 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
     total: 0,
     date: new Date().toISOString(),
   };
+  const selected = new Map<number, Offer>();
   for (const [key, n] of Object.entries(bag)) {
     if (n === 0) continue;
     const p = products[Number(key)];
@@ -167,7 +170,13 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
     )
       return "Select 1 to 99 units per product.";
     receipt.items.push(n + " × " + p.name);
-    receipt.total += n * p.price;
+    const offer = bestOffer(Number(key));
+    if (offer) selected.set(Number(key), offer);
+    const price = offer?.price ?? p.price;
+    if (data.get("price" + key) !== String(price))
+      return "Price changed. Reload and review your bag.";
+    if (offer && offer.stock < n) return "Insufficient stock for " + p.name;
+    receipt.total += n * price;
   }
   if (!receipt.items.length) return "Your bag is empty.";
   const jar = await cookies();
@@ -181,29 +190,50 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
       path: "/",
     });
   }
-  const result = db()
-    .prepare("INSERT OR IGNORE INTO orders VALUES (?,?,?,?)")
-    .run(id, guest, JSON.stringify(address), JSON.stringify(receipt));
-  if (
-    !result.changes &&
-    !db().prepare("SELECT id FROM orders WHERE id=? AND guest=?").get(id, guest)
-  )
-    return "Refresh and try again.";
-  if (result.changes && guest.startsWith("customer:")) {
-    const email = guest.slice(9);
-    if (data.get("remember") === "yes")
+  return transaction(() => {
+    if (db().prepare("SELECT id FROM orders WHERE id=?").get(id))
+      return db()
+        .prepare("SELECT id FROM orders WHERE id=? AND guest=?")
+        .get(id, guest!)
+        ? ""
+        : "Refresh and try again.";
+    for (const [sku, offer] of selected) {
+      const updated = db()
+        .prepare(
+          "UPDATE offers SET stock=stock-? WHERE seller=? AND sku=? AND price=? AND stock>=?",
+        )
+        .run(bag[sku], offer.seller, sku, offer.price, bag[sku]);
+      if (!updated.changes) throw Error("Stock changed");
       db()
-        .prepare("INSERT OR IGNORE INTO addresses VALUES (?,?,?)")
-        .run(id, email, JSON.stringify(address));
-
-    const state = readShopping(email);
-    for (const [key, n] of Object.entries(bag)) {
-      const id = Number(key);
-      if (n) state.bag[id] = Math.max(0, (state.bag[id] || 0) - n);
+        .prepare("INSERT INTO allocations VALUES (?,?,?,?)")
+        .run(id, offer.seller, sku, bag[sku]);
     }
-    writeShopping(email, state);
-  }
-  return "";
+    const result = db()
+      .prepare("INSERT OR IGNORE INTO orders VALUES (?,?,?,?)")
+      .run(id, guest!, JSON.stringify(address), JSON.stringify(receipt));
+    if (
+      !result.changes &&
+      !db()
+        .prepare("SELECT id FROM orders WHERE id=? AND guest=?")
+        .get(id, guest!)
+    )
+      return "Refresh and try again.";
+    if (result.changes && guest!.startsWith("customer:")) {
+      const email = guest!.slice(9);
+      if (data.get("remember") === "yes")
+        db()
+          .prepare("INSERT OR IGNORE INTO addresses VALUES (?,?,?)")
+          .run(id, email, JSON.stringify(address));
+
+      const state = readShopping(email);
+      for (const [key, n] of Object.entries(bag)) {
+        const id = Number(key);
+        if (n) state.bag[id] = Math.max(0, (state.bag[id] || 0) - n);
+      }
+      writeShopping(email, state);
+    }
+    return "";
+  });
 }
 
 function readShopping(email: string): Shopping {
@@ -264,11 +294,95 @@ export async function removeAddress(id: string) {
 export async function cancelOrder(id: string) {
   const guest = await owner();
   if (!guest) return false;
-  const result = db()
-    .prepare(
-      `UPDATE orders SET summary=json_set(summary,'$.cancelledAt',?)
+  return transaction(() => {
+    const result = db()
+      .prepare(
+        `UPDATE orders SET summary=json_set(summary,'$.cancelledAt',?)
  WHERE id=? AND guest=? AND json_extract(summary,'$.cancelledAt') IS NULL`,
+      )
+      .run(new Date().toISOString(), id, guest);
+    if (result.changes)
+      db()
+        .prepare(
+          "UPDATE offers SET stock=stock+(SELECT units FROM allocations WHERE orderId=? AND allocations.seller=offers.seller AND allocations.sku=offers.sku) WHERE (seller,sku) IN (SELECT seller,sku FROM allocations WHERE orderId=?)",
+        )
+        .run(id, id);
+    return result.changes === 1;
+  });
+}
+
+function transaction<T>(work: () => T): T {
+  const store = db();
+  store.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    store.exec("COMMIT");
+    return result;
+  } catch (error) {
+    store.exec("ROLLBACK");
+    throw error;
+  }
+}
+type Offer = { seller: string; price: number; stock: number };
+function bestOffer(sku: number) {
+  return db()
+    .prepare(
+      "SELECT * FROM offers WHERE sku=? ORDER BY stock>0 DESC,price,seller LIMIT 1",
     )
-    .run(new Date().toISOString(), id, guest);
-  return result.changes === 1;
+    .get(sku) as Offer | undefined;
+}
+async function sellerEmail() {
+  const email = await currentCustomer();
+  return email &&
+    process.env.VISTORA_SELLERS?.split(",")
+      .map((s) => s.trim().toLowerCase())
+      .includes(email)
+    ? email
+    : "";
+}
+export async function storefront() {
+  const seller = await sellerEmail();
+  return {
+    seller,
+    items: products.map((p, sku) => {
+      const offer = bestOffer(sku);
+      return {
+        ...p,
+        price: offer?.price ?? p.price,
+        stock: offer?.stock ?? 99,
+      };
+    }),
+  };
+}
+export async function inventory() {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  return db()
+    .prepare("SELECT sku,price,stock FROM offers WHERE seller=?")
+    .all(seller)
+    .map((r) => ({
+      sku: Number(r.sku),
+      price: Number(r.price),
+      stock: Number(r.stock),
+    }));
+}
+export async function publishOffer(form: FormData) {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  const [sku, price, stock] = ["sku", "price", "stock"].map((k) =>
+    Number(form.get(k) ?? NaN),
+  );
+  if (
+    ![sku, price, stock].every(Number.isSafeInteger) ||
+    !products[sku] ||
+    price < 1 ||
+    price > 10000000 ||
+    stock < 0 ||
+    stock > 100000
+  )
+    return "Check price and stock.";
+  db()
+    .prepare("INSERT OR REPLACE INTO offers VALUES (?,?,?,?)")
+    .run(seller, sku, price, stock);
+  return "";
 }
