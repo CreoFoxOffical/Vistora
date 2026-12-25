@@ -85,6 +85,7 @@ export default function Store() {
     window.history.replaceState(null, "", url);
   }
   const [active, setActive] = useState(0);
+  const [prices, setPrices] = useState<Record<number, number>>({});
   const [saved, setSaved] = useState<number[]>([]);
   const [bag, setBag] = useState<Bag>({});
   const [ready, setReady] = useState(false);
@@ -150,6 +151,7 @@ export default function Store() {
   }
   function applyState(data: Shopping) {
     setSaved(data.saved);
+    setPrices(data.prices ?? {});
     setBag(data.bag);
   }
   function loadCustomer(mergeGuest = false) {
@@ -207,7 +209,12 @@ export default function Store() {
     return () => window.removeEventListener("popstate", readProduct);
   }, [ready, products.length]);
   function edit(operation: Edit) {
-    const next = editShopping({ saved, bag }, operation, products.length);
+    const next = editShopping(
+      { saved, bag, prices },
+      operation,
+      products.length,
+      products[operation.id]?.price,
+    );
     applyState(next);
     if (email)
       enqueue(async () => {
@@ -494,6 +501,26 @@ export default function Store() {
                     {money(p.price)} {p.stock === 0 && " � Sold out"}
                   </b>
                 </button>
+                {section === "Wishlist" &&
+                  !query.trim() &&
+                  p.stock > 0 &&
+                  prices[p.id] > p.price && (
+                    <div className="my-2 rounded-lg bg-emerald-50 p-3">
+                      <b className="text-emerald-800">
+                        Price dropped by {money(prices[p.id] - p.price)}
+                      </b>
+                      <p>Previously {money(prices[p.id])}</p>
+                      <button
+                        aria-label={"Dismiss price drop for " + p.name}
+                        className="text-sm mt-1"
+                        onClick={() =>
+                          edit({ id: p.id, action: "acknowledge" })
+                        }
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
                 <button
                   className="compare-toggle"
                   aria-label={"Compare " + p.name}

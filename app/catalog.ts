@@ -46,16 +46,21 @@ export const products = [
 export const money = (value: number) => "₹" + value.toLocaleString("en-IN");
 export type Bag = Record<number, number>;
 
-export type Shopping = { bag: Bag; saved: number[] };
+export type Shopping = {
+  bag: Bag;
+  saved: number[];
+  prices?: Record<number, number>;
+};
 export type Edit = {
   id: number;
-  action: "add" | "subtract" | "later" | "save" | "unsave";
+  action: "add" | "subtract" | "later" | "save" | "unsave" | "acknowledge";
 };
 
 export function editShopping(
   state: Shopping,
   edit: Edit,
   count = products.length,
+  price?: number,
 ): Shopping {
   const { id, action } = edit;
   if (!Number.isInteger(id) || id < 0 || id >= count)
@@ -82,7 +87,11 @@ export function editShopping(
       else bag[id] = quantity - 1;
       break;
   }
-  return { bag, saved: [...saved] };
+  const prices = { ...state.prices };
+  if (!saved.has(id)) delete prices[id];
+  else if (price && (action === "acknowledge" || !prices[id]))
+    prices[id] = price;
+  return { bag, saved: [...saved], prices };
 }
 
 export const deliveryStages = ["Confirmed", "Packed", "Shipped", "Delivered"];

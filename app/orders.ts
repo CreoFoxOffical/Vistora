@@ -370,11 +370,23 @@ export async function updateShopping(
     catalogItems().forEach((_, id) => {
       if (incoming.saved.includes(id) && !state.saved.includes(id))
         state.saved.push(id);
+      if (state.saved.includes(id)) {
+        state.prices ??= {};
+        state.prices[id] ??= bestOffer(id)?.price ?? catalogItems()[id].price;
+      }
       const n = incoming.bag[id];
       if (Number.isSafeInteger(n) && n > 0)
         state.bag[id] = Math.min(99, (state.bag[id] || 0) + n);
     });
-  } else state = editShopping(state, operation, catalogItems().length);
+  } else {
+    const catalog = catalogItems();
+    state = editShopping(
+      state,
+      operation,
+      catalog.length,
+      bestOffer(operation.id)?.price ?? catalog[operation.id]?.price,
+    );
+  }
   writeShopping(email, state);
   return state;
 }
