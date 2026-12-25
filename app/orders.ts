@@ -698,17 +698,53 @@ export async function postReview(
   );
 }
 
-export async function productReviews(sku: number) {
-  return db()
+export async function productReviews(
+  sku: number,
+  rating = 0,
+  sort = "Newest",
+  page = 0,
+) {
+  if (
+    !Number.isSafeInteger(sku) ||
+    sku < 0 ||
+    !Number.isInteger(rating) ||
+    rating < 0 ||
+    rating > 5 ||
+    !Number.isSafeInteger(page) ||
+    page < 0
+  )
+    throw Error("Invalid review filters");
+  const counts = [0, 0, 0, 0, 0, 0];
+  for (const row of db()
     .prepare(
-      "SELECT rating,body,reply FROM reviews r LEFT JOIN reviewReplies USING(orderId,sku) WHERE sku=? ORDER BY r.rowid DESC LIMIT 50",
+      "SELECT rating,count(*) AS n FROM reviews WHERE sku=? GROUP BY rating",
     )
-    .all(sku)
-    .map((row) => ({
+    .all(sku)) {
+    counts[Number(row.rating)] = Number(row.n);
+    counts[0] += Number(row.n);
+  }
+  const order =
+    sort === "Highest first"
+      ? "r.rating DESC,r.rowid DESC"
+      : sort === "Lowest first"
+        ? "r.rating ASC,r.rowid DESC"
+        : "r.rowid DESC";
+  const total = counts[rating];
+  const offset = Math.min(page * 10, total);
+  const rows = db()
+    .prepare(
+      `SELECT rating,body,reply FROM reviews r LEFT JOIN reviewReplies USING(orderId,sku) WHERE sku=? AND (?=0 OR rating=?) ORDER BY ${order} LIMIT 10 OFFSET ?`,
+    )
+    .all(sku, rating, rating, offset);
+  return {
+    counts,
+    total,
+    rows: rows.map((row) => ({
       rating: Number(row.rating),
       body: String(row.body),
       reply: String(row.reply ?? ""),
-    }));
+    })),
+  };
 }
 
 function catalogItems() {

@@ -86,11 +86,24 @@ export function ProductReviews({ sku }: { sku: number }) {
   const [reviews, setReviews] =
     useState<Awaited<ReturnType<typeof productReviews>>>();
   const [failed, setFailed] = useState(false);
+  const [rating, setRating] = useState(0);
+  const [sort, setSort] = useState("Newest");
+  const [page, setPage] = useState(0);
   useEffect(() => {
-    productReviews(sku)
-      .then(setReviews)
-      .catch(() => setFailed(true));
-  }, [sku]);
+    let current = true;
+    setFailed(false);
+    setReviews(undefined);
+    productReviews(sku, rating, sort, page)
+      .then((data) => {
+        if (current) setReviews(data);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [sku, rating, sort, page]);
   return (
     <section className="border-t pt-4 space-y-3">
       <h3>Customer reviews</h3>
@@ -98,21 +111,81 @@ export function ProductReviews({ sku }: { sku: number }) {
         <p>Reviews unavailable.</p>
       ) : !reviews ? (
         <p>Loading reviews…</p>
-      ) : reviews.length === 0 ? (
+      ) : reviews.counts[0] === 0 ? (
         <p>No reviews yet.</p>
       ) : (
-        reviews.map((review, index) => (
-          <div key={index} className="space-y-1">
-            <b>{review.rating} / 5 · Verified purchase</b>
-            <p className="break-words">{review.body}</p>
-            {review.reply && (
-              <div className="border-l-2 border-blue-600 pl-3">
-                <b>Seller response</b>
-                <p className="break-words">{review.reply}</p>
-              </div>
-            )}
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            <label>
+              Star rating
+              <select
+                className="block w-full rounded border p-2"
+                value={rating}
+                onChange={(e) => {
+                  setRating(Number(e.target.value));
+                  setPage(0);
+                }}
+              >
+                {[0, 5, 4, 3, 2, 1].map((n) => (
+                  <option key={n} value={n}>
+                    {n ? n + (n === 1 ? " star" : " stars") : "All ratings"} (
+                    {reviews.counts[n]})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Sort reviews
+              <select
+                className="block w-full rounded border p-2"
+                value={sort}
+                onChange={(e) => {
+                  setSort(e.target.value);
+                  setPage(0);
+                }}
+              >
+                {["Newest", "Highest first", "Lowest first"].map((label) => (
+                  <option key={label}>{label}</option>
+                ))}
+              </select>
+            </label>
           </div>
-        ))
+          <p role="status">
+            {reviews.total === 0
+              ? "No reviews with this rating."
+              : page * 10 +
+                1 +
+                " to " +
+                (page * 10 + reviews.rows.length) +
+                " of " +
+                reviews.total}
+          </p>
+          {reviews.rows.map((review, index) => (
+            <div key={index} className="space-y-1">
+              <b>{review.rating} / 5 · Verified purchase</b>
+              <p className="break-words">{review.body}</p>
+              {review.reply && (
+                <div className="border-l-2 border-blue-600 pl-3">
+                  <b>Seller response</b>
+                  <p className="break-words">{review.reply}</p>
+                </div>
+              )}
+            </div>
+          ))}
+          {reviews.total > 10 && (
+            <div className="flex justify-between">
+              <button disabled={!page} onClick={() => setPage(page - 1)}>
+                Previous reviews
+              </button>
+              <button
+                disabled={(page + 1) * 10 >= reviews.total}
+                onClick={() => setPage(page + 1)}
+              >
+                Next reviews
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

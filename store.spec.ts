@@ -318,6 +318,14 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     reader.getByText("Thank you for reviewing the watch."),
   ).toBeVisible();
   await expect(reader.getByText("seller@example.com")).toHaveCount(0);
+  await reader.getByLabel("Star rating").selectOption("5");
+  await expect(reader.getByText("No reviews with this rating.")).toBeVisible();
+  await reader.getByLabel("Star rating").selectOption("4");
+  await reader.getByLabel("Sort reviews").selectOption("Highest first");
+  await expect(
+    reader.getByText("Thank you for reviewing the watch."),
+  ).toBeVisible();
+
   await page.getByText("Sales orders").click();
   await reader.close();
   await buyer.getByText("Request return").click();
