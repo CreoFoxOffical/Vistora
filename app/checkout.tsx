@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { money, products, type Bag } from "./catalog";
+import { cancelOrder } from "./orders";
 import { addressBook, removeAddress, type Address } from "./orders";
 import { placeOrder, historyForGuest, type Receipt } from "./orders";
 
@@ -142,6 +143,9 @@ export function Checkout({
 }
 
 export function History() {
+  const [confirmId, setConfirmId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   const [orders, setOrders] = useState<Receipt[]>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -154,6 +158,7 @@ export function History() {
   if (!orders.length) return <p>No orders yet.</p>;
   return (
     <>
+      {message && <p role="status">{message}</p>}
       {orders.map((order) => (
         <section key={order.id} className="border-t pt-4">
           <h3>Demo order #{order.id.slice(0, 8)}</h3>
@@ -162,6 +167,53 @@ export function History() {
             <div key={item}>{item}</div>
           ))}
           <b>{money(order.total)}</b>
+          {order.cancelledAt ? (
+            <p>
+              Cancelled on{" "}
+              {new Date(order.cancelledAt).toLocaleDateString("en-IN")}
+            </p>
+          ) : (
+            <>
+              <p>Confirmed</p>
+              {confirmId === order.id ? (
+                <div className="space-y-3">
+                  <p>Cancel all items in this order?</p>
+                  <button
+                    disabled={busy}
+                    className="text-red-700"
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const ok = await cancelOrder(order.id);
+                        setOrders(await historyForGuest());
+                        setMessage(
+                          ok
+                            ? "Order cancelled."
+                            : "Order status changed. Review your orders.",
+                        );
+                        setConfirmId("");
+                      } catch {
+                        setMessage(
+                          "Could not confirm cancellation. Reload your orders.",
+                        );
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Confirm cancellation
+                  </button>
+                  <button disabled={busy} onClick={() => setConfirmId("")}>
+                    Keep order
+                  </button>
+                </div>
+              ) : (
+                <button disabled={busy} onClick={() => setConfirmId(order.id)}>
+                  Cancel order
+                </button>
+              )}
+            </>
+          )}
         </section>
       ))}
     </>

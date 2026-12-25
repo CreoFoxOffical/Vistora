@@ -40,6 +40,15 @@ test("guest shopping", async ({ page, browser }) => {
   await expect(other.getByText(email)).toBeVisible();
   await other.getByText("My orders").click();
   await expect(other.getByText(/Demo order #/)).toHaveCount(1);
+  await other.getByText("Cancel order", { exact: true }).click();
+  await other.getByText("Keep order").click();
+  await other.getByText("Cancel order", { exact: true }).click();
+  await other.getByText("Confirm cancellation").click();
+  await expect(other.getByText(/Cancelled on/)).toBeVisible();
+  await page.reload();
+  await page.getByLabel("Account").click();
+  await page.getByText("My orders").click();
+  await expect(page.getByText(/Cancelled on/)).toBeVisible();
   await other.close();
 });
 test("desktop discovery and wishlist", async ({ page }) => {

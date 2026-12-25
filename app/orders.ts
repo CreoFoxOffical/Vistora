@@ -121,6 +121,7 @@ async function owner() {
   return guest && /^[a-f0-9-]{36}$/.test(guest) ? guest : undefined;
 }
 export type Receipt = {
+  cancelledAt?: string;
   id: string;
   items: string[];
   total: number;
@@ -258,4 +259,16 @@ export async function removeAddress(id: string) {
   const email = await currentCustomer();
   if (email)
     db().prepare("DELETE FROM addresses WHERE email=? AND id=?").run(email, id);
+}
+
+export async function cancelOrder(id: string) {
+  const guest = await owner();
+  if (!guest) return false;
+  const result = db()
+    .prepare(
+      `UPDATE orders SET summary=json_set(summary,'$.cancelledAt',?)
+ WHERE id=? AND guest=? AND json_extract(summary,'$.cancelledAt') IS NULL`,
+    )
+    .run(new Date().toISOString(), id, guest);
+  return result.changes === 1;
 }
