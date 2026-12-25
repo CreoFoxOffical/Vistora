@@ -29,6 +29,7 @@ function db() {
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY,seller TEXT,name TEXT,category TEXT,description TEXT,image BLOB,price INTEGER,stock INTEGER,status TEXT DEFAULT 'Pending',note TEXT DEFAULT '');
  CREATE TABLE IF NOT EXISTS listings(sku INTEGER PRIMARY KEY,seller TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,description TEXT NOT NULL,image BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS thresholds(seller TEXT,sku INTEGER,level INTEGER NOT NULL,PRIMARY KEY(seller,sku));
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
  CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
@@ -439,12 +440,15 @@ export async function inventory() {
   const seller = await sellerEmail();
   if (!seller) throw Error("Seller access required");
   return db()
-    .prepare("SELECT sku,price,stock FROM offers WHERE seller=?")
+    .prepare(
+      "SELECT sku,price,stock,coalesce(level,5) AS threshold FROM offers LEFT JOIN thresholds USING(seller,sku) WHERE seller=?",
+    )
     .all(seller)
     .map((r) => ({
       sku: Number(r.sku),
       price: Number(r.price),
       stock: Number(r.stock),
+      threshold: Number(r.threshold),
     }));
 }
 export async function publishOffer(form: FormData) {
@@ -462,9 +466,26 @@ export async function publishOffer(form: FormData) {
     stock > 100000
   )
     return "Check price and stock.";
-  db()
-    .prepare("INSERT OR REPLACE INTO offers VALUES (?,?,?,?)")
-    .run(seller, sku, price, stock);
+  const previous = String(form.get("previous"));
+  const saved =
+    previous === "new"
+      ? db()
+          .prepare("INSERT OR IGNORE INTO offers VALUES (?,?,?,?)")
+          .run(seller, sku, price, stock)
+      : db()
+          .prepare(
+            "UPDATE offers SET price=?,stock=? WHERE seller=? AND sku=? AND stock=? AND price=?",
+          )
+          .run(
+            price,
+            stock,
+            seller,
+            sku,
+            Number(previous),
+            Number(form.get("previousPrice")),
+          );
+  if (!saved.changes)
+    return "Inventory changed. Recheck stock and price before saving.";
   return "";
 }
 
@@ -1156,4 +1177,34 @@ export async function disableCoupon(code: string) {
   db()
     .prepare("UPDATE coupons SET enabled=0 WHERE seller=? AND code=?")
     .run(seller, code);
+}
+
+export async function adjustInventory(
+  sku: number,
+  units: number,
+  level: number,
+) {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  if (
+    ![sku, units, level].every(Number.isSafeInteger) ||
+    units < 0 ||
+    units > 100000 ||
+    level < 0 ||
+    level > 100000
+  )
+    return "Enter whole numbers between 0 and 100,000.";
+  return transaction(() => {
+    const updated = db()
+      .prepare(
+        "UPDATE offers SET stock=stock+? WHERE seller=? AND sku=? AND stock+?<=100000",
+      )
+      .run(units, seller, sku, units);
+    if (!updated.changes)
+      return "Offer unavailable or stock would exceed 100,000.";
+    db()
+      .prepare("INSERT OR REPLACE INTO thresholds VALUES (?,?,?)")
+      .run(seller, sku, level);
+    return "";
+  });
 }

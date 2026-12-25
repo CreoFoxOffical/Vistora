@@ -178,6 +178,11 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByLabel("Account", { exact: true }).click();
   await page.getByText("Seller center").click();
   await expect(item.locator('[name="stock"]')).toHaveValue("2");
+  await page.getByRole("button", { name: "Stock", exact: true }).click();
+  await expect(page.getByText(/Low stock.*2 available/)).toBeVisible();
+  await page.getByLabel("Alert at or below").fill("2");
+  await page.getByText("Update inventory").click();
+  await expect(page.getByText(/inventory updated/)).toBeVisible();
   await buyer.getByText("Cancel order", { exact: true }).click();
   await buyer.getByText("Confirm cancellation").click();
   await expect(buyer.getByText(/Cancelled on/)).toBeVisible();
@@ -255,6 +260,16 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByLabel("Account", { exact: true }).click();
   await page.getByText("Seller center").click();
   await expect(item.locator('[name="stock"]')).toHaveValue("3");
+  await page.getByRole("button", { name: "Stock", exact: true }).click();
+  await expect(page.getByText(/In stock.*3 available/)).toBeVisible();
+  await page.getByText("Show alerts only").click();
+  await expect(page.getByText("No stock alerts.")).toBeVisible();
+  await page.getByText("Show all offers").click();
+  await page.getByLabel("Add units").fill("4");
+  await page.getByText("Update inventory").click();
+  await expect(page.getByText(/In stock.*7 available/)).toBeVisible();
+  await page.getByText("Listings", { exact: true }).click();
+  await expect(item.locator('[name="stock"]')).toHaveValue("7");
   await page.getByText("Add product", { exact: true }).click();
   const form = page.locator("details form");
   await form.getByLabel("Product name").fill("Trail Timer");

@@ -1,3 +1,4 @@
+import { InventoryPanel } from "./inventory";
 import { ReturnPanel } from "./returns";
 import { useEffect, useState } from "react";
 import { Coupons } from "./coupons";
@@ -27,18 +28,28 @@ export function Seller({
   return (
     <>
       <div className="flex flex-wrap gap-4 border-b">
-        {["Listings", "Sales orders", "Reports", "Coupons"].map((label) => (
-          <button
-            key={label}
-            className="pb-2 aria-pressed:border-b-2 aria-pressed:text-blue-700"
-            aria-pressed={tab === label}
-            onClick={() => setTab(label)}
-          >
-            {label}
-          </button>
-        ))}
+        {["Listings", "Sales orders", "Reports", "Coupons", "Stock"].map(
+          (label) => (
+            <button
+              key={label}
+              className="pb-2 aria-pressed:border-b-2 aria-pressed:text-blue-700"
+              aria-pressed={tab === label}
+              onClick={() => setTab(label)}
+            >
+              {label}
+            </button>
+          ),
+        )}
       </div>
-      {tab === "Coupons" ? (
+      {tab === "Stock" ? (
+        <InventoryPanel
+          products={products}
+          refresh={async () => {
+            await refresh();
+            setOffers(await inventory());
+          }}
+        />
+      ) : tab === "Coupons" ? (
         <Coupons products={products} />
       ) : tab === "Reports" ? (
         <SalesReport />
@@ -63,7 +74,7 @@ export function Seller({
               const offer = offers.find((o) => o.sku === id);
               return (
                 <form
-                  key={id}
+                  key={[id, offer?.price, offer?.stock].join("-")}
                   className="checkout border-t pt-3"
                   onSubmit={async (e) => {
                     e.preventDefault();
@@ -73,7 +84,8 @@ export function Seller({
                         new FormData(e.currentTarget),
                       );
                       setMessage(error || product.name + " updated.");
-                      refresh();
+                      await refresh();
+                      setOffers(await inventory());
                     } catch {
                       setMessage(
                         "Could not save this offer. Check seller access.",
@@ -85,6 +97,16 @@ export function Seller({
                 >
                   <h3>{product.name}</h3>
                   <input type="hidden" name="sku" value={id} />
+                  <input
+                    type="hidden"
+                    name="previous"
+                    value={offer?.stock ?? "new"}
+                  />
+                  <input
+                    type="hidden"
+                    name="previousPrice"
+                    value={offer?.price ?? 0}
+                  />
                   <div className="grid grid-cols-2 gap-3">
                     <label>
                       Price (₹)
