@@ -49,6 +49,16 @@ export function ReturnPanel({
               </button>
             </div>
           )}
+          {!seller && request.status === "Approved" && (
+            <a
+              className="block text-blue-700 underline"
+              href={"/return-slip/" + id + "/" + sku}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              View return slip
+            </a>
+          )}
           {seller && request.status === "Approved" && (
             <button disabled={busy} onClick={() => submit("Received")}>
               Confirm receipt and restock

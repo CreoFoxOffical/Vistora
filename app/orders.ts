@@ -570,15 +570,30 @@ export async function publishOffer(form: FormData) {
 }
 
 export async function sellerOrders() {
+  return fulfillmentOrders(await sellerEmail());
+}
+export async function packingSlip(id: string) {
   const seller = await sellerEmail();
+  if (!seller || typeof id !== "string" || id.length !== 36) return null;
+  const order = fulfillmentOrders(seller, id)[0];
+  if (!order || order.stage < 0 || order.stage >= 3) return null;
+  return {
+    id: order.id,
+    date: order.date,
+    address: order.address,
+    items: order.items,
+    tracking: order.tracking,
+  };
+}
+function fulfillmentOrders(seller: string, id = "") {
   if (!seller) throw Error("Seller access required");
   const rows = db()
     .prepare(
       `SELECT a.orderId,a.sku,a.units,o.summary,o.address,coalesce(f.stage,0) AS stage,coalesce(f.tracking,'') AS tracking
  FROM allocations a JOIN orders o ON a.orderId=o.id LEFT JOIN fulfillment f USING(orderId,seller)
- WHERE a.seller=? ORDER BY o.rowid DESC,a.sku`,
+ WHERE a.seller=? AND (?='' OR a.orderId=?) ORDER BY o.rowid DESC,a.sku`,
     )
-    .all(seller);
+    .all(seller, id, id);
   const groups = new Map<
     string,
     {
@@ -1818,4 +1833,21 @@ export async function bestBagCoupon(bag: Bag) {
     if (quote && quote.discount > (best?.discount ?? 0)) best = quote;
   }
   return best;
+}
+
+export async function approvedReturnSlip(id: string, sku: number) {
+  const guest = await owner();
+  if (!guest || typeof id !== "string" || !Number.isSafeInteger(sku) || sku < 0)
+    return null;
+  const row = db()
+    .prepare(
+      "SELECT a.units,r.reason FROM returns r JOIN allocations a USING(orderId,sku) JOIN orders o ON o.id=r.orderId WHERE r.orderId=? AND r.sku=? AND o.guest=? AND r.status='Approved'",
+    )
+    .get(id, sku, guest);
+  if (!row) return null;
+  return {
+    name: catalogItems()[sku].name,
+    units: Number(row.units),
+    reason: String(row.reason),
+  };
 }

@@ -259,6 +259,16 @@ function Fulfillment() {
           )}
           {order.tracking && <p>Tracking {order.tracking}</p>}
           {order.stage >= 0 && order.stage < 3 && (
+            <a
+              className="block text-blue-700 underline"
+              href={"/packing-slip/" + order.id}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              View packing slip
+            </a>
+          )}
+          {order.stage >= 0 && order.stage < 3 && (
             <form
               className="checkout"
               onSubmit={async (e) => {

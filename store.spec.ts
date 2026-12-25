@@ -362,6 +362,17 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(buyer.getByText(/Demo order #/).first()).toBeVisible();
 
   await page.getByText("Refresh orders").click();
+  const slipPopup = page.waitForEvent("popup");
+  await page.getByText("View packing slip").click();
+  const slip = await slipPopup;
+  await expect(slip.getByText(/Smart Watch/)).toBeVisible();
+  await expect(slip.locator("address")).toContainText("Demo street");
+  await expect(slip.locator("address")).toContainText("123456");
+  const slipUrl = slip.url();
+  await slip.close();
+  const visitor = await browser.newPage();
+  expect((await visitor.goto(slipUrl))?.status()).toBe(404);
+  await visitor.close();
   await page.getByText("Mark packed").click();
   await expect(page.getByLabel("Tracking reference")).toBeVisible();
   await buyer.getByText("Refresh tracking").click();
@@ -392,7 +403,13 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.getByText("Confirm cancellation").click();
   await expect(buyer.getByText(/Shipped.*DEMO-451/)).toBeVisible();
   await expect(buyer.getByText("Cancel order", { exact: true })).toHaveCount(0);
+  const shipped = await page.context().newPage();
+  await shipped.goto(slipUrl);
+  await expect(shipped.getByText(/DEMO-451/)).toBeVisible();
   await page.getByText("Mark delivered").click();
+  await expect(page.getByText("View packing slip")).toHaveCount(0);
+  expect((await shipped.reload())?.status()).toBe(404);
+  await shipped.close();
   await expect(
     page.locator("section p").filter({ hasText: /Delivered/ }),
   ).toBeVisible();
@@ -452,8 +469,20 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByText("Refresh orders").click();
   await expect(page.getByText("Damaged strap")).toBeVisible();
   await page.getByText("Approve return").click();
+  await expect(buyer.getByText("View return slip")).toHaveCount(0);
+  await buyer.getByText("Refresh tracking").click();
+  const returnPopup = buyer.waitForEvent("popup");
+  await buyer.getByText("View return slip").click();
+  const slipPage = await returnPopup;
+  await expect(slipPage.getByText(/Smart Watch/)).toBeVisible();
+  await expect(slipPage.getByText("Damaged strap")).toBeVisible();
+  const unrelated = await browser.newPage();
+  expect((await unrelated.goto(slipPage.url()))?.status()).toBe(404);
+  await unrelated.close();
   await page.getByText("Confirm receipt and restock").click();
   await expect(page.getByText("Return: Received")).toBeVisible();
+  expect((await slipPage.reload())?.status()).toBe(404);
+  await slipPage.close();
   await buyer.reload();
   await buyer.getByLabel("Account", { exact: true }).click();
   await buyer.getByText("Order updates (5 unread)").click();
@@ -695,6 +724,11 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
       .filter({ hasText: "Trail Timer" })
       .locator('[name="stock"]'),
   ).toHaveValue("5");
+  await page.getByText("Sales orders").click();
+  const activeSlip = await page
+    .getByText("View packing slip")
+    .getAttribute("href");
+  expect(activeSlip).toBeTruthy();
   await page.getByText("Reports", { exact: true }).click();
   await expect(page.getByTestId("net-sales")).toContainText("1,377");
   const download = page.waitForEvent("download");
@@ -764,6 +798,8 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await second.getByText("Download sales CSV").click();
   const otherSales = readFileSync(await (await empty).path(), "utf8");
   expect(otherSales.trim().split("\n")).toHaveLength(1);
+  expect((await second.goto(slipUrl))?.status()).toBe(404);
+  expect((await second.goto(activeSlip!))?.status()).toBe(404);
   await second.close();
 
   await page.getByText("Questions", { exact: true }).click();
