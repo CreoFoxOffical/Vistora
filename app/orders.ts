@@ -356,7 +356,17 @@ function writeShopping(email: string, state: Shopping) {
 }
 export async function shoppingSession() {
   const email = await currentCustomer();
-  return { email, state: email ? readShopping(email) : null };
+  const state = email ? readShopping(email) : null;
+  if (state) {
+    const waiting = new Set(state.waiting);
+    for (const sku of state.saved)
+      if (bestOffer(sku)?.stock === 0) waiting.add(sku);
+    if (waiting.size !== (state.waiting?.length ?? 0)) {
+      state.waiting = [...waiting];
+      writeShopping(email, state);
+    }
+  }
+  return { email, state };
 }
 export async function updateShopping(
   email: string,
@@ -371,6 +381,11 @@ export async function updateShopping(
       if (incoming.saved.includes(id) && !state.saved.includes(id))
         state.saved.push(id);
       if (state.saved.includes(id)) {
+        if (
+          (bestOffer(id)?.stock === 0 || incoming.waiting?.includes(id)) &&
+          !state.waiting?.includes(id)
+        )
+          (state.waiting ??= []).push(id);
         state.prices ??= {};
         state.prices[id] ??= bestOffer(id)?.price ?? catalogItems()[id].price;
       }
@@ -385,6 +400,7 @@ export async function updateShopping(
       operation,
       catalog.length,
       bestOffer(operation.id)?.price ?? catalog[operation.id]?.price,
+      bestOffer(operation.id)?.stock ?? 99,
     );
   }
   writeShopping(email, state);

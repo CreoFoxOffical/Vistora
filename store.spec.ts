@@ -247,12 +247,18 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await item.getByText("Save offer").click();
   await expect(item.getByText("Save offer")).toBeEnabled();
   await buyer.reload();
+  await buyer.getByLabel("Wishlist", { exact: true }).click();
+  await expect(buyer.getByText("Back in stock")).toBeVisible();
+  await buyer.getByLabel("Dismiss stock alert for Smart Watch").click();
+  await expect(buyer.getByText("Back in stock")).toHaveCount(0);
+  await buyer.reload();
   await item.locator('[name="price"]').fill("1999");
   await item.getByText("Save offer").click();
   await expect(page.getByText("Smart Watch updated.")).toBeVisible();
   await buyer.reload();
   await buyer.getByLabel("Wishlist", { exact: true }).click();
   await expect(buyer.getByText(/Price dropped by.*122/)).toBeVisible();
+  await expect(buyer.getByText("Back in stock")).toHaveCount(0);
   await buyer.getByLabel("Dismiss price drop for Smart Watch").click();
   await buyer.reload();
   await buyer.getByLabel("Wishlist", { exact: true }).click();

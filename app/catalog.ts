@@ -50,10 +50,18 @@ export type Shopping = {
   bag: Bag;
   saved: number[];
   prices?: Record<number, number>;
+  waiting?: number[];
 };
 export type Edit = {
   id: number;
-  action: "add" | "subtract" | "later" | "save" | "unsave" | "acknowledge";
+  action:
+    | "add"
+    | "subtract"
+    | "later"
+    | "save"
+    | "unsave"
+    | "acknowledge"
+    | "dismissStock";
 };
 
 export function editShopping(
@@ -61,6 +69,7 @@ export function editShopping(
   edit: Edit,
   count = products.length,
   price?: number,
+  stock?: number,
 ): Shopping {
   const { id, action } = edit;
   if (!Number.isInteger(id) || id < 0 || id >= count)
@@ -91,7 +100,10 @@ export function editShopping(
   if (!saved.has(id)) delete prices[id];
   else if (price && (action === "acknowledge" || !prices[id]))
     prices[id] = price;
-  return { bag, saved: [...saved], prices };
+  const waiting = new Set(state.waiting);
+  if (!saved.has(id) || action === "dismissStock") waiting.delete(id);
+  else if (stock === 0) waiting.add(id);
+  return { bag, saved: [...saved], prices, waiting: [...waiting] };
 }
 
 export const deliveryStages = ["Confirmed", "Packed", "Shipped", "Delivered"];

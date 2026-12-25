@@ -85,6 +85,7 @@ export default function Store() {
     window.history.replaceState(null, "", url);
   }
   const [active, setActive] = useState(0);
+  const [waiting, setWaiting] = useState<number[]>([]);
   const [prices, setPrices] = useState<Record<number, number>>({});
   const [saved, setSaved] = useState<number[]>([]);
   const [bag, setBag] = useState<Bag>({});
@@ -101,6 +102,7 @@ export default function Store() {
     const catalog = await storefront();
     setProducts(catalog.items);
     setSeller(catalog.seller);
+    return catalog.items;
   }
   const [recent, setRecent] = useState<number[]>([]);
   const [historyError, setHistoryError] = useState("");
@@ -152,12 +154,13 @@ export default function Store() {
   function applyState(data: Shopping) {
     setSaved(data.saved);
     setPrices(data.prices ?? {});
+    setWaiting(data.waiting ?? []);
     setBag(data.bag);
   }
   function loadCustomer(mergeGuest = false) {
     return enqueue(async () => {
       const { email: user, state } = await shoppingSession();
-      await refreshCatalog();
+      const items = await refreshCatalog();
       const key = "vistora-v1" + (user ? ":" + user : "");
       let next = state ?? { bag: {}, saved: [] };
       for (const source of user && mergeGuest ? [key, "vistora-v1"] : [key]) {
@@ -166,6 +169,15 @@ export default function Store() {
           const stored = JSON.parse(local);
           next = user ? await updateShopping(user, { merge: stored }) : stored;
           if (user) localStorage.removeItem(source);
+        }
+      }
+      if (!user) {
+        const tracked = new Set(next.waiting);
+        for (const id of next.saved)
+          if (items[id]?.stock === 0) tracked.add(id);
+        if (tracked.size !== (next.waiting?.length ?? 0)) {
+          next.waiting = [...tracked];
+          localStorage.setItem(key, JSON.stringify(next));
         }
       }
       setUnread(await unreadCount());
@@ -210,10 +222,11 @@ export default function Store() {
   }, [ready, products.length]);
   function edit(operation: Edit) {
     const next = editShopping(
-      { saved, bag, prices },
+      { saved, bag, prices, waiting },
       operation,
       products.length,
       products[operation.id]?.price,
+      products[operation.id]?.stock,
     );
     applyState(next);
     if (email)
@@ -503,6 +516,23 @@ export default function Store() {
                 </button>
                 {section === "Wishlist" &&
                   !query.trim() &&
+                  waiting.includes(p.id) &&
+                  p.stock > 0 && (
+                    <div className="rounded-xl bg-emerald-50 p-3 my-2">
+                      <b className="text-emerald-800">Back in stock</b>
+                      <p>{p.stock} available</p>
+                      <button
+                        aria-label={"Dismiss stock alert for " + p.name}
+                        onClick={() =>
+                          edit({ id: p.id, action: "dismissStock" })
+                        }
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                {section === "Wishlist" &&
+                  !query.trim() &&
                   p.stock > 0 &&
                   prices[p.id] > p.price && (
                     <div className="my-2 rounded-lg bg-emerald-50 p-3">
@@ -621,7 +651,9 @@ export default function Store() {
           )}
           {(panel === "Order confirmed" || panel === "My orders") && (
             <History
-              refresh={refreshCatalog}
+              refresh={async () => {
+                await refreshCatalog();
+              }}
               email={email}
               bag={bag}
               add={async (state) => {
@@ -634,7 +666,12 @@ export default function Store() {
             />
           )}
           {panel === "Seller center" && seller === email && (
-            <Seller products={products} refresh={refreshCatalog} />
+            <Seller
+              products={products}
+              refresh={async () => {
+                await refreshCatalog();
+              }}
+            />
           )}
           {panel === "Order updates" && (
             <Updates count={setUnread} orders={() => open("My orders")} />
