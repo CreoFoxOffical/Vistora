@@ -1,5 +1,6 @@
 import { ReturnPanel } from "./returns";
 import { useEffect, useState } from "react";
+import { SalesReport } from "./sales-report";
 import { sellerOrders, advanceShipment } from "./orders";
 import { deliveryStages } from "./catalog";
 import { mySubmissions } from "./orders";
@@ -13,7 +14,7 @@ export function Seller({
   products: typeof seeds;
   refresh: () => Promise<void>;
 }) {
-  const [sales, setSales] = useState(false);
+  const [tab, setTab] = useState("Listings");
   const [offers, setOffers] = useState<Awaited<ReturnType<typeof inventory>>>();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -24,15 +25,21 @@ export function Seller({
   }, []);
   return (
     <>
-      <div className="flex gap-4">
-        <button aria-pressed={!sales} onClick={() => setSales(false)}>
-          Listings
-        </button>
-        <button aria-pressed={sales} onClick={() => setSales(true)}>
-          Sales orders
-        </button>
+      <div className="flex flex-wrap gap-4 border-b">
+        {["Listings", "Sales orders", "Reports"].map((label) => (
+          <button
+            key={label}
+            className="pb-2 aria-pressed:border-b-2 aria-pressed:text-blue-700"
+            aria-pressed={tab === label}
+            onClick={() => setTab(label)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
-      {sales ? (
+      {tab === "Reports" ? (
+        <SalesReport />
+      ) : tab === "Sales orders" ? (
         <Fulfillment />
       ) : (
         <>

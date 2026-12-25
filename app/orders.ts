@@ -33,6 +33,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS fulfillment(orderId TEXT,seller TEXT,stage INTEGER NOT NULL,tracking TEXT NOT NULL,PRIMARY KEY(orderId,seller));
+ CREATE TABLE IF NOT EXISTS salePrices(orderId TEXT,sku INTEGER,price INTEGER NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
  CREATE TABLE IF NOT EXISTS shopping(email TEXT PRIMARY KEY, contents TEXT NOT NULL);
@@ -257,6 +258,9 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
       db()
         .prepare("INSERT INTO allocations VALUES (?,?,?,?)")
         .run(id, offer.seller, sku, bag[sku]);
+      db()
+        .prepare("INSERT INTO salePrices VALUES (?,?,?)")
+        .run(id, sku, offer.price);
     }
     const result = db()
       .prepare("INSERT OR IGNORE INTO orders VALUES (?,?,?,?)")
@@ -989,4 +993,72 @@ export async function resetPassword(data: FormData) {
         .run(email);
     return "";
   });
+}
+
+export async function salesReport(days: number) {
+  const seller = await sellerEmail();
+  if (!seller || ![0, 7, 30, 90].includes(days))
+    throw Error("Report unavailable");
+  const start = days
+    ? new Date(Date.now() - days * 86400000).toISOString()
+    : "";
+  const store = db();
+  const rows = store
+    .prepare(
+      `SELECT a.sku, a.units, sp.price, a.orderId,
+ json_extract(o.summary,'$.cancelledAt') IS NOT NULL AS cancelled,
+ coalesce(r.status='Received',0) AS returned
+ FROM allocations a JOIN orders o ON a.orderId=o.id
+ LEFT JOIN salePrices sp USING(orderId,sku)
+ LEFT JOIN returns r USING(orderId,sku)
+ WHERE a.seller=? AND json_extract(o.summary,'$.date')>=?`,
+    )
+    .all(seller, start);
+  const names = catalogItems();
+  const orders = new Set<string>();
+  const cancelled = new Set<string>();
+  const lines = new Map<
+    number,
+    { name: string; units: number; returned: number; net: number }
+  >();
+  let gross = 0,
+    returns = 0,
+    missing = 0;
+  for (const row of rows) {
+    const id = String(row.orderId);
+    if (row.cancelled) {
+      cancelled.add(id);
+      continue;
+    }
+    if (row.price === null) {
+      missing++;
+      continue;
+    }
+    orders.add(id);
+    const sku = Number(row.sku);
+    const units = Number(row.units);
+    const amount = units * Number(row.price);
+    const line = lines.get(sku) ?? {
+      name: names[sku].name,
+      units: 0,
+      returned: 0,
+      net: 0,
+    };
+    gross += amount;
+    line.units += units;
+    if (row.returned) {
+      returns += amount;
+      line.returned += units;
+    } else line.net += amount;
+    lines.set(sku, line);
+  }
+  return {
+    orders: orders.size,
+    cancelled: cancelled.size,
+    gross,
+    returns,
+    net: gross - returns,
+    missing,
+    lines: [...lines.values()].sort((a, b) => b.net - a.net),
+  };
 }

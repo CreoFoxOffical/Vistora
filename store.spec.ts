@@ -366,6 +366,16 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
       .filter({ hasText: "Trail Timer" })
       .locator('[name="stock"]'),
   ).toHaveValue("5");
+  await page.getByText("Reports", { exact: true }).click();
+  await expect(page.getByTestId("net-sales")).toContainText("1,530");
+  await expect(page.getByText(/2 orders .* 1 cancelled/)).toBeVisible();
+  await expect(page.getByText("Received returns").locator("..")).toContainText(
+    "2,121",
+  );
+  await page.getByLabel("Order period").selectOption("0");
+  await expect(
+    page.getByRole("row").filter({ hasText: "Trail Timer" }),
+  ).toContainText("1,530");
   await buyer.close();
 });
 
