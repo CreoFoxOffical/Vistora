@@ -4,6 +4,7 @@ import {
   disableCoupon,
   sellerCoupons,
   inventory,
+  bestBagCoupon,
   applyCoupon,
 } from "./orders";
 import { money, type Bag, products as seeds } from "./catalog";
@@ -128,17 +129,19 @@ export function Coupons({ products }: { products: typeof seeds }) {
 }
 
 export function CouponBox({
+  initialDeal,
   bag,
   pending,
   setSaving,
 }: {
   bag: Bag;
   pending: boolean;
+  initialDeal: Deal | null;
   setSaving: (n: number) => void;
 }) {
   const [code, setCode] = useState("");
   const [deal, setDeal] =
-    useState<Awaited<ReturnType<typeof applyCoupon>>>(null);
+    useState<Awaited<ReturnType<typeof applyCoupon>>>(initialDeal);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   return (
@@ -197,5 +200,37 @@ export function CouponBox({
       )}
       {message && <p role="status">{message}</p>}
     </fieldset>
+  );
+}
+
+export type Deal = NonNullable<Awaited<ReturnType<typeof applyCoupon>>>;
+export function BagCoupon({
+  bag,
+  choose,
+}: {
+  bag: Bag;
+  choose: (deal: Deal) => void;
+}) {
+  const [deal, setDeal] = useState<Deal | null>(null);
+  useEffect(() => {
+    let current = true;
+    bestBagCoupon(bag)
+      .then((value) => {
+        if (current) setDeal(value);
+      })
+      .catch(() => setDeal(null));
+    return () => {
+      current = false;
+    };
+  }, [bag]);
+  if (!deal) return null;
+  return (
+    <section className="p-4 space-y-2 rounded-xl bg-green-50 text-green-900">
+      <b>Best available coupon</b>
+      <p>Save {money(deal.discount)} on items before delivery fees.</p>
+      <button className="font-semibold underline" onClick={() => choose(deal)}>
+        Checkout with {deal.code}
+      </button>
+    </section>
   );
 }

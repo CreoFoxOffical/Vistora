@@ -610,7 +610,10 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   ).toBeVisible();
   await expect(buyer.getByText("An easy to read sports timer")).toBeVisible();
   await buyer.getByText("Add to bag").click();
-  await buyer.getByText("Guest checkout").click();
+  await buyer.getByText("Checkout with PAUSE20").click();
+  await expect(buyer.getByText(/PAUSE20 saved.*306/)).toBeVisible();
+  await buyer.getByText("Remove coupon").click();
+
   for (const [name, value] of Object.entries({
     Name: "Guest",
     Street: "Demo street",

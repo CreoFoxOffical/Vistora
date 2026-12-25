@@ -1785,3 +1785,18 @@ export async function deleteSearch(id: number) {
       .prepare("DELETE FROM savedSearches WHERE email=? AND id=?")
       .run(email, id);
 }
+
+export async function bestBagCoupon(bag: Bag) {
+  if (!bag || typeof bag !== "object") return null;
+  let best: ReturnType<typeof quoteCoupon> = null;
+  const candidates = db()
+    .prepare(
+      "SELECT code FROM coupons WHERE enabled=1 AND expires>=? ORDER BY code",
+    )
+    .all(new Date().toISOString().slice(0, 10));
+  for (const candidate of candidates) {
+    const quote = quoteCoupon(String(candidate.code), bag);
+    if (quote && quote.discount > (best?.discount ?? 0)) best = quote;
+  }
+  return best;
+}

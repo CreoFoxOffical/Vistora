@@ -30,6 +30,7 @@ import { Questions } from "./questions";
 import { ProductReviews } from "./reviews";
 import { ProductFilters, emptyFilters, matchesFilters } from "./filters";
 import { Comparison } from "./comparison";
+import { BagCoupon, type Deal } from "./coupons";
 import { Checkout, History } from "./checkout";
 const categories = [
   "All categories",
@@ -64,6 +65,7 @@ export default function Store() {
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState(false);
   const [unread, setUnread] = useState(0);
+  const [coupon, setCoupon] = useState<Deal | null>(null);
   const [panel, setPanel] = useState("");
   const imageFor = (id: number) =>
     id < initialProducts.length ? "/" + id + ".webp" : "/listing/" + id;
@@ -235,7 +237,8 @@ export default function Store() {
       });
     else localStorage.setItem("vistora-v1", JSON.stringify(next));
   }
-  function open(name: string) {
+  function open(name: string, deal: Deal | null = null) {
+    setCoupon(deal);
     if (name !== "Product details" && name !== "Product unavailable")
       clearProductUrl();
     if (name === "Account")
@@ -658,6 +661,7 @@ export default function Store() {
           )}
           {panel === "Checkout" && (
             <Checkout
+              initialDeal={coupon}
               products={products}
               customer={email}
               bag={bag}
@@ -863,6 +867,11 @@ export default function Store() {
                     ),
                   )}
                 </h3>
+                <BagCoupon
+                  key={JSON.stringify([bag, products.map((p) => p.price)])}
+                  bag={bag}
+                  choose={(deal) => open("Checkout", deal)}
+                />
                 <button className="primary" onClick={() => open("Checkout")}>
                   {email ? "Checkout" : "Guest checkout"}{" "}
                   <ArrowRight size={18} />

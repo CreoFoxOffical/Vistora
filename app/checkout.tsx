@@ -9,15 +9,17 @@ import { useState, useEffect } from "react";
 import { money, products as initialProducts, type Bag } from "./catalog";
 import { cancelOrder } from "./orders";
 import { addressBook, removeAddress, type Address } from "./orders";
-import { CouponBox } from "./coupons";
+import { CouponBox, type Deal } from "./coupons";
 import { placeOrder, historyForGuest, type Receipt } from "./orders";
 
 export function Checkout({
+  initialDeal,
   products,
   bag,
   finish,
   customer,
 }: {
+  initialDeal: Deal | null;
   products: typeof initialProducts;
   customer: string;
   bag: Bag;
@@ -25,7 +27,7 @@ export function Checkout({
 }) {
   const [pin, setPin] = useState("");
   const [method, setMethod] = useState("Standard");
-  const [saving, setSaving] = useState(0);
+  const [saving, setSaving] = useState(initialDeal?.discount ?? 0);
   const [profile, setProfile] = useState({ name: "", phone: "" });
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selected, setSelected] = useState("");
@@ -183,7 +185,12 @@ export function Checkout({
             </div>
           ),
       )}
-      <CouponBox bag={bag} setSaving={setSaving} pending={pending} />
+      <CouponBox
+        initialDeal={initialDeal}
+        bag={bag}
+        setSaving={setSaving}
+        pending={pending}
+      />
       <fieldset className="space-y-3 border-b pb-4">
         <legend className="font-semibold mb-2">Delivery options</legend>
         {!options.length && (
