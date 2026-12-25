@@ -4,14 +4,21 @@ Run npm ci and npm run dev with Node 24. The storefront uses SQLite in .data/sto
 
 ## Listing review
 
-Set these server variables in .env.local and restart the server.
+Set VISTORA_SELLERS in .env.local to a comma-separated list of seller email addresses and restart the server. Email ownership verification is pending.
 
-- VISTORA_SELLERS accepts comma-separated seller account email addresses.
-- VISTORA_REVIEW_KEY accepts a private random key of at least 24 characters. Keep it outside version control. The review queue stays locked when this value is missing or too short.
+Register a separate reviewer account through Account. Confirm the account belongs to the intended reviewer before granting access. From the project directory on the server that hosts the SQLite database, run:
 
-Open Account > Seller center > Add product to submit a listing. At /admin, enter the review key to inspect pending products. Approve a listing to publish it or request changes with a reason. Sellers can reopen Seller center to see feedback, revise the details and attach a new photo. Existing published products remain visible.
+    node reviewer.mjs grant reviewer@example.com
 
-The shared review key is for demo use. Email ownership verification and individual administrator accounts are pending.
+The reviewer must sign in again, then visit /admin and choose Open queue. The old shared review key no longer grants access. Reviewers can see the last 30 decisions. They cannot review their own listings.
+
+Sellers submit products through Seller center. Reviewers can approve a product or request changes with feedback. Sellers can reopen Seller center to revise a submission and attach a new image.
+
+To remove reviewer access, run:
+
+    node reviewer.mjs revoke reviewer@example.com
+
+Both commands expire all sessions for the selected account.
 
 ## Browser tests
 

@@ -1,10 +1,15 @@
 "use client";
 import { useState } from "react";
-import { pendingListings, moderateListing } from "../orders";
+import {
+  signOut,
+  pendingListings,
+  moderateListing,
+  reviewLog,
+} from "../orders";
 import { money } from "../catalog";
 
 export default function ReviewQueue() {
-  const [key, setKey] = useState("");
+  const [log, setLog] = useState<Awaited<ReturnType<typeof reviewLog>>>([]);
   const [items, setItems] =
     useState<Awaited<ReturnType<typeof pendingListings>>>();
   const [busy, setBusy] = useState(false);
@@ -19,7 +24,6 @@ export default function ReviewQueue() {
     try {
       if (decision) {
         const ok = await moderateListing(
-          key,
           decision.id,
           decision.note,
           decision.approve,
@@ -32,9 +36,14 @@ export default function ReviewQueue() {
             : "Listing changed. Check the queue.",
         );
       }
-      setItems(await pendingListings(key));
+      setItems(await pendingListings());
+      setLog(await reviewLog());
     } catch {
-      setMessage("Could not access the queue. Check the review key and retry.");
+      setItems(undefined);
+      setLog([]);
+      setMessage(
+        "Access denied or queue unavailable. Sign in with a reviewer account.",
+      );
     } finally {
       setBusy(false);
     }
@@ -45,26 +54,12 @@ export default function ReviewQueue() {
       <h1 className="text-3xl">Product review</h1>
       <p role="status">{message}</p>
       {!items ? (
-        <form
-          className="checkout"
-          onSubmit={(e) => {
-            e.preventDefault();
-            load();
-          }}
-        >
-          <label>
-            Review key
-            <input
-              type="password"
-              required
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-            />
-          </label>
-          <button disabled={busy} className="primary">
+        <>
+          <p>Sign in through Account on the storefront, then open the queue.</p>
+          <button className="primary" disabled={busy} onClick={() => load()}>
             Open queue
           </button>
-        </form>
+        </>
       ) : (
         <>
           <div className="flex gap-6">
@@ -73,15 +68,31 @@ export default function ReviewQueue() {
             </button>
             <button
               disabled={busy}
-              onClick={() => {
-                setKey("");
+              onClick={async () => {
+                await signOut();
+                setLog([]);
                 setItems(undefined);
                 setMessage("");
               }}
             >
-              Lock queue
+              Sign out
             </button>
           </div>
+          <details>
+            <summary>Recent decisions</summary>
+            {log.map((entry) => (
+              <div className="border-t py-3" key={entry.id}>
+                <b>
+                  {entry.product} - {entry.status}
+                </b>
+                <p>
+                  {entry.reviewer} �{" "}
+                  {new Date(entry.created).toLocaleString("en-IN")}
+                </p>
+                <p>{entry.note}</p>
+              </div>
+            ))}
+          </details>
           {!items.length && <p>No products awaiting review.</p>}
           {items.map((item) => (
             <article

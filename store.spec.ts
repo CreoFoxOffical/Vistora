@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { test, expect } from "@playwright/test";
 test.use({ channel: "msedge" });
 test("guest shopping", async ({ page, browser }) => {
@@ -249,8 +250,36 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   const card = buyer.locator("article .card");
   await expect(buyer.getByText("No matching products.")).toBeVisible();
   const admin = await browser.newPage();
+  const restricted = await page.context().newPage();
+  await restricted.goto("/admin");
+  await restricted.getByText("Open queue").click();
+  await expect(restricted.getByText(/Access denied/)).toBeVisible();
+  await restricted.close();
+  const reviewer = "moderator@example.com";
+  await admin.goto("/");
+  await admin.getByLabel("Account", { exact: true }).click();
+  await admin.getByText("Create account").click();
+  await admin.getByLabel("Email", { exact: true }).fill(reviewer);
+  await admin
+    .getByLabel("Password", { exact: true })
+    .fill("example-review-password");
+  await admin.getByText("Register", { exact: true }).click();
+  await expect(admin.getByText(reviewer)).toBeVisible();
   await admin.goto("/admin");
-  await admin.getByLabel("Review key").fill("local-test-review-key-only");
+  await admin.getByText("Open queue").click();
+  await expect(admin.getByText(/Access denied/)).toBeVisible();
+  execFileSync(process.execPath, ["reviewer.mjs", "grant", reviewer], {
+    env: { ...process.env, VISTORA_TEST: "1" },
+  });
+  await admin.goto("/");
+  await admin.getByLabel("Account", { exact: true }).click();
+  await admin.getByLabel("Email", { exact: true }).fill(reviewer);
+  await admin
+    .getByLabel("Password", { exact: true })
+    .fill("example-review-password");
+  await admin.getByText("Sign in", { exact: true }).click();
+  await expect(admin.getByText(reviewer)).toBeVisible();
+  await admin.goto("/admin");
   await admin.getByText("Open queue").click();
   await admin
     .getByLabel("Feedback for seller")
@@ -272,6 +301,13 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(admin.getByText(/with a digital display/)).toBeVisible();
   await admin.getByText("Approve listing").click();
   await expect(admin.getByText("Listing published.")).toBeVisible();
+  await admin.getByText("Recent decisions").click();
+  await expect(admin.getByText(/moderator@example.com/)).toHaveCount(2);
+  execFileSync(process.execPath, ["reviewer.mjs", "revoke", reviewer], {
+    env: { ...process.env, VISTORA_TEST: "1" },
+  });
+  await admin.getByText("Refresh queue").click();
+  await expect(admin.getByText(/Access denied/)).toBeVisible();
   await admin.close();
   await buyer.reload();
   await buyer.getByLabel("Search products").fill("Trail Timer");

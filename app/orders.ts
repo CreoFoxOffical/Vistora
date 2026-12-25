@@ -18,7 +18,7 @@ function db() {
     mkdirSync(".data", { recursive: true });
     database = new DatabaseSync(
       process.env.VISTORA_TEST === "1"
-        ? ".data/test-" + process.pid + ".sqlite"
+        ? ".data/test-" + (process.env.VISTORA_RUN ?? process.pid) + ".sqlite"
         : ".data/store.sqlite",
     );
     database.exec(`CREATE TABLE IF NOT EXISTS orders(
@@ -32,6 +32,8 @@ function db() {
  CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
  CREATE TABLE IF NOT EXISTS shopping(email TEXT PRIMARY KEY, contents TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS reviewers(email TEXT PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY,listing INTEGER,reviewer TEXT,product TEXT,status TEXT,note TEXT,created TEXT);
  CREATE TABLE IF NOT EXISTS customers(email TEXT PRIMARY KEY,password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT NOT NULL, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS attempts(email TEXT PRIMARY KEY,tries INTEGER,untilTime INTEGER)`);
@@ -702,19 +704,22 @@ export async function mySubmissions() {
     }));
 }
 
-function requireAdmin(key: string) {
-  const secret = process.env.VISTORA_REVIEW_KEY;
-  if (!secret || secret.length < 24 || key !== secret)
+async function requireAdmin() {
+  const email = await currentCustomer();
+  if (
+    !email ||
+    !db().prepare("SELECT 1 FROM reviewers WHERE email=?").get(email)
+  )
     throw Error("Review access denied");
+  return email;
 }
-
-export async function pendingListings(key: string) {
-  requireAdmin(key);
+export async function pendingListings() {
+  const email = await requireAdmin();
   return db()
     .prepare(
-      "SELECT * FROM submissions WHERE status='Pending' ORDER BY id LIMIT 12",
+      "SELECT * FROM submissions WHERE status='Pending' AND seller<>? ORDER BY id LIMIT 12",
     )
-    .all()
+    .all(email)
     .map((row) => ({
       id: Number(row.id),
       seller: String(row.seller),
@@ -730,12 +735,11 @@ export async function pendingListings(key: string) {
 }
 
 export async function moderateListing(
-  key: string,
   id: number,
   note: string,
   approve: boolean,
 ) {
-  requireAdmin(key);
+  const reviewer = await requireAdmin();
   if (
     typeof approve !== "boolean" ||
     typeof note !== "string" ||
@@ -747,7 +751,19 @@ export async function moderateListing(
     const row = db()
       .prepare("SELECT * FROM submissions WHERE id=? AND status='Pending'")
       .get(id);
-    if (!row) return false;
+    if (!row || row.seller === reviewer) return false;
+    db()
+      .prepare(
+        "INSERT INTO decisions(listing,reviewer,product,status,note,created) VALUES (?,?,?,?,?,?)",
+      )
+      .run(
+        id,
+        reviewer,
+        row.name,
+        approve ? "Published" : "Needs changes",
+        approve ? "" : note.trim(),
+        new Date().toISOString(),
+      );
     if (approve) {
       const sku = catalogItems().length;
       db()
@@ -773,4 +789,19 @@ export async function moderateListing(
       );
     return true;
   });
+}
+
+export async function reviewLog() {
+  await requireAdmin();
+  return db()
+    .prepare("SELECT * FROM decisions ORDER BY id DESC LIMIT 30")
+    .all()
+    .map((row) => ({
+      id: Number(row.id),
+      product: String(row.product),
+      reviewer: String(row.reviewer),
+      created: String(row.created),
+      status: String(row.status),
+      note: String(row.note),
+    }));
 }
