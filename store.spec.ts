@@ -548,6 +548,16 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   ).toHaveValue("5");
   await page.getByText("Reports", { exact: true }).click();
   await expect(page.getByTestId("net-sales")).toContainText("1,377");
+  const download = page.waitForEvent("download");
+  await page.getByText("Download sales CSV").click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("sales-30-days.csv");
+  const report = readFileSync(await file.path(), "utf8");
+  expect(report).toContain('"Trail Timer",1,1377,Sale,1377');
+  expect(report).toContain("Received return,0");
+  expect(report).toContain("Cancelled,0");
+  expect(report).not.toContain("example.com");
+
   await expect(page.getByText(/2 orders .* 1 cancelled/)).toBeVisible();
   await expect(page.getByText("Received returns").locator("..")).toContainText(
     "2,121",
@@ -600,6 +610,11 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(second.getByText("Publish answer")).toHaveCount(0);
   await second.getByText("Reviews", { exact: true }).click();
   await expect(second.getByText("No customer reviews yet.")).toBeVisible();
+  await second.getByText("Reports", { exact: true }).click();
+  const empty = second.waitForEvent("download");
+  await second.getByText("Download sales CSV").click();
+  const otherSales = readFileSync(await (await empty).path(), "utf8");
+  expect(otherSales.trim().split("\n")).toHaveLength(1);
   await second.close();
 
   await page.getByText("Questions", { exact: true }).click();

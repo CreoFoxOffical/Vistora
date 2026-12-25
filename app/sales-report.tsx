@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { salesReport } from "./orders";
+import { salesCsv, salesReport } from "./orders";
 import { money } from "./catalog";
 
 export function SalesReport() {
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const [days, setDays] = useState(30);
   const [version, setVersion] = useState(0);
   const [report, setReport] =
@@ -39,6 +41,34 @@ export function SalesReport() {
         </select>
         <button onClick={() => setVersion((v) => v + 1)}>Refresh report</button>
       </div>
+      {report && (
+        <button
+          disabled={exporting}
+          onClick={async () => {
+            setExporting(true);
+            setExportError("");
+            try {
+              const data = await salesCsv(days);
+              const url = URL.createObjectURL(
+                new Blob([data], { type: "text/csv;charset=utf-8" }),
+              );
+              const link = document.createElement("a");
+              link.href = url;
+              link.download =
+                "sales-" + (days ? days + "-days" : "all-time") + ".csv";
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 10000);
+            } catch {
+              setExportError("Could not export sales. Refresh and retry.");
+            } finally {
+              setExporting(false);
+            }
+          }}
+        >
+          {exporting ? "Preparing file..." : "Download sales CSV"}
+        </button>
+      )}
+      {exportError && <p role="alert">{exportError}</p>}
       {error ? (
         <p role="alert">Could not load sales. Try refreshing.</p>
       ) : !report ? (

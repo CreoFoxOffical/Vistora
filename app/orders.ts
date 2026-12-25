@@ -1123,7 +1123,7 @@ export async function resetPassword(data: FormData) {
   });
 }
 
-export async function salesReport(days: number) {
+async function salesRows(days: number) {
   const seller = await sellerEmail();
   if (!seller || ![0, 7, 30, 90].includes(days))
     throw Error("Report unavailable");
@@ -1133,15 +1133,19 @@ export async function salesReport(days: number) {
   const store = db();
   const rows = store
     .prepare(
-      `SELECT a.sku, a.units, sp.price, a.orderId,
+      `SELECT a.sku, a.units, sp.price, a.orderId,json_extract(o.summary,'$.date') AS placed,
  json_extract(o.summary,'$.cancelledAt') IS NOT NULL AS cancelled,
  coalesce(r.status='Received',0) AS returned
  FROM allocations a JOIN orders o ON a.orderId=o.id
  LEFT JOIN salePrices sp USING(orderId,sku)
  LEFT JOIN returns r USING(orderId,sku)
- WHERE a.seller=? AND json_extract(o.summary,'$.date')>=?`,
+ WHERE a.seller=? AND json_extract(o.summary,'$.date')>=? ORDER BY placed DESC,a.sku`,
     )
     .all(seller, start);
+  return rows;
+}
+export async function salesReport(days: number) {
+  const rows = await salesRows(days);
   const names = catalogItems();
   const orders = new Set<string>();
   const cancelled = new Set<string>();
@@ -1552,4 +1556,42 @@ export async function saveProfile(data: FormData) {
     .prepare("INSERT OR REPLACE INTO profiles VALUES(?,?,?)")
     .run(email, name, phone);
   return "";
+}
+
+export async function salesCsv(days: number) {
+  const rows = await salesRows(days);
+  const catalog = catalogItems();
+  const lines = [
+    "Order ID,Order date (UTC),SKU,Product,Quantity,Unit price after discounts (INR),Status,Net sales (INR)",
+  ];
+  for (const row of rows) {
+    const name = catalog[Number(row.sku)].name;
+    const safe = /^[\s\u0000-\u001f]*[=+@-]/.test(name) ? "'" + name : name;
+    const status = row.cancelled
+      ? "Cancelled"
+      : row.returned
+        ? "Received return"
+        : row.price === null
+          ? "Price unavailable"
+          : "Sale";
+    const net =
+      row.cancelled || row.returned
+        ? 0
+        : row.price === null
+          ? ""
+          : Number(row.price) * Number(row.units);
+    lines.push(
+      [
+        row.orderId,
+        row.placed,
+        row.sku,
+        '"' + safe.replaceAll('"', '""') + '"',
+        row.units,
+        row.price ?? "",
+        status,
+        net,
+      ].join(","),
+    );
+  }
+  return "\uFEFF" + lines.join("\r\n") + "\r\n";
 }
