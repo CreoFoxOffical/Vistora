@@ -1,8 +1,28 @@
 import { useState, useEffect } from "react";
 import { money, products, type Bag } from "./catalog";
+import { addressBook, removeAddress, type Address } from "./orders";
 import { placeOrder, historyForGuest, type Receipt } from "./orders";
 
-export function Checkout({ bag, finish }: { bag: Bag; finish: () => void }) {
+export function Checkout({
+  bag,
+  finish,
+  customer,
+}: {
+  customer: string;
+  bag: Bag;
+  finish: () => void;
+}) {
+  const [addresses, setAddresses] = useState<Address[]>([]);
+  const [selected, setSelected] = useState("");
+  useEffect(() => {
+    if (customer)
+      addressBook()
+        .then(setAddresses)
+        .catch(() =>
+          setError("Unable to retrieve addresses. Enter the address manually."),
+        );
+  }, [customer]);
+  const address = addresses.find((item) => item.id === selected);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [id] = useState(() => crypto.randomUUID());
@@ -36,27 +56,72 @@ export function Checkout({ bag, finish }: { bag: Bag; finish: () => void }) {
       <p>
         Demo only. Use fictional details. No payment or shipment will occur.
       </p>
-      {["Name", "Phone", "Street", "City", "State", "PIN"].map((field) => {
-        const digits = field === "Phone" || field === "PIN";
-        return (
-          <label key={field}>
-            {field}
-            <input
-              required
-              name={field}
-              inputMode={digits ? "numeric" : "text"}
-              pattern={
-                digits
-                  ? field === "Phone"
-                    ? "[0-9]{10}"
-                    : "[0-9]{6}"
-                  : ".*\\S.*"
-              }
-              maxLength={160}
-            />
+      {addresses.length > 0 && (
+        <>
+          <label>
+            Saved addresses
+            <select
+              className="block w-full p-2 border rounded"
+              value={selected}
+              onChange={(e) => setSelected(e.target.value)}
+            >
+              <option value="">Enter another address</option>
+              {addresses.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.fields[0]} � {item.fields[2]}, {item.fields[3]}
+                </option>
+              ))}
+            </select>
           </label>
-        );
-      })}
+          {address && (
+            <button
+              type="button"
+              onClick={async () => {
+                await removeAddress(selected);
+                setAddresses(await addressBook());
+                setSelected("");
+              }}
+            >
+              Remove saved address
+            </button>
+          )}
+        </>
+      )}
+      {["Name", "Phone", "Street", "City", "State", "PIN"].map(
+        (field, index) => {
+          const digits = field === "Phone" || field === "PIN";
+          return (
+            <label key={field + selected}>
+              {field}
+              <input
+                required
+                name={field}
+                defaultValue={address?.fields[index] ?? ""}
+                inputMode={digits ? "numeric" : "text"}
+                pattern={
+                  digits
+                    ? field === "Phone"
+                      ? "[0-9]{10}"
+                      : "[0-9]{6}"
+                    : ".*\\S.*"
+                }
+                maxLength={160}
+              />
+            </label>
+          );
+        },
+      )}
+      {customer && (
+        <label className="flex items-center gap-2">
+          <input
+            style={{ width: "auto" }}
+            type="checkbox"
+            name="remember"
+            value="yes"
+          />
+          Save this address to my account
+        </label>
+      )}
       {products.map(
         (p, i) =>
           bag[i] > 0 && (

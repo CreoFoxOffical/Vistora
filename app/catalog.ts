@@ -45,3 +45,37 @@ export const products = [
 ];
 export const money = (value: number) => "₹" + value.toLocaleString("en-IN");
 export type Bag = Record<number, number>;
+
+export type Shopping = { bag: Bag; saved: number[] };
+export type Edit = {
+  id: number;
+  action: "add" | "subtract" | "later" | "save" | "unsave";
+};
+
+export function editShopping(state: Shopping, edit: Edit): Shopping {
+  const { id, action } = edit;
+  if (!Number.isInteger(id) || !products[id]) throw Error("Unknown item");
+  const saved = new Set(state.saved);
+  const bag = { ...state.bag };
+  const quantity = bag[id] || 0;
+  switch (action) {
+    case "later":
+      delete bag[id];
+      saved.add(id);
+      break;
+    case "save":
+      saved.add(id);
+      break;
+    case "unsave":
+      saved.delete(id);
+      break;
+    case "add":
+      bag[id] = Math.min(99, quantity + 1);
+      break;
+    case "subtract":
+      if (quantity <= 1) delete bag[id];
+      else bag[id] = quantity - 1;
+      break;
+  }
+  return { bag, saved: [...saved] };
+}

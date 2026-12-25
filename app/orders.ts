@@ -2,7 +2,13 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { cookies } from "next/headers";
-import { products, type Bag } from "./catalog";
+import {
+  products,
+  type Bag,
+  type Shopping,
+  type Edit,
+  editShopping,
+} from "./catalog";
 
 import { hash, compare } from "bcryptjs";
 let database: DatabaseSync;
@@ -14,6 +20,8 @@ function db() {
     );
     database.exec(`CREATE TABLE IF NOT EXISTS orders(
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
+ CREATE TABLE IF NOT EXISTS shopping(email TEXT PRIMARY KEY, contents TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS customers(email TEXT PRIMARY KEY,password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT NOT NULL, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS attempts(email TEXT PRIMARY KEY,tries INTEGER,untilTime INTEGER)`);
@@ -180,5 +188,74 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
     !db().prepare("SELECT id FROM orders WHERE id=? AND guest=?").get(id, guest)
   )
     return "Refresh and try again.";
+  if (result.changes && guest.startsWith("customer:")) {
+    const email = guest.slice(9);
+    if (data.get("remember") === "yes")
+      db()
+        .prepare("INSERT OR IGNORE INTO addresses VALUES (?,?,?)")
+        .run(id, email, JSON.stringify(address));
+
+    const state = readShopping(email);
+    for (const [key, n] of Object.entries(bag)) {
+      const id = Number(key);
+      if (n) state.bag[id] = Math.max(0, (state.bag[id] || 0) - n);
+    }
+    writeShopping(email, state);
+  }
   return "";
+}
+
+function readShopping(email: string): Shopping {
+  const row = db()
+    .prepare("SELECT contents FROM shopping WHERE email=?")
+    .get(email);
+  return row ? JSON.parse(String(row.contents)) : { bag: {}, saved: [] };
+}
+function writeShopping(email: string, state: Shopping) {
+  db()
+    .prepare("INSERT OR REPLACE INTO shopping VALUES (?,?)")
+    .run(email, JSON.stringify(state));
+}
+export async function shoppingSession() {
+  const email = await currentCustomer();
+  return { email, state: email ? readShopping(email) : null };
+}
+export async function updateShopping(
+  email: string,
+  operation: Edit | { merge: Shopping },
+) {
+  if (!email || (await currentCustomer()) !== email)
+    throw Error("Session changed");
+  let state = readShopping(email);
+  if ("merge" in operation) {
+    const incoming = operation.merge;
+    products.forEach((_, id) => {
+      if (incoming.saved.includes(id) && !state.saved.includes(id))
+        state.saved.push(id);
+      const n = incoming.bag[id];
+      if (Number.isSafeInteger(n) && n > 0)
+        state.bag[id] = Math.min(99, (state.bag[id] || 0) + n);
+    });
+  } else state = editShopping(state, operation);
+  writeShopping(email, state);
+  return state;
+}
+export type Address = { id: string; fields: string[] };
+export async function addressBook(): Promise<Address[]> {
+  const email = await currentCustomer();
+  if (!email) return [];
+  return db()
+    .prepare(
+      "SELECT id,details FROM addresses WHERE email=? ORDER BY rowid DESC",
+    )
+    .all(email)
+    .map((row) => ({
+      id: String(row.id),
+      fields: JSON.parse(String(row.details)),
+    }));
+}
+export async function removeAddress(id: string) {
+  const email = await currentCustomer();
+  if (email)
+    db().prepare("DELETE FROM addresses WHERE email=? AND id=?").run(email, id);
 }

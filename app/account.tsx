@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { authenticate, signOut, currentCustomer } from "./orders";
+import { authenticate, signOut } from "./orders";
 export function Account({
   email,
   changed,
 }: {
   email: string;
-  changed: (email: string) => void;
+  changed: () => Promise<void>;
 }) {
   const [register, setRegister] = useState(false);
   const [error, setError] = useState("");
@@ -17,7 +17,7 @@ export function Account({
         <button
           onClick={async () => {
             await signOut();
-            changed("");
+            await changed();
           }}
         >
           Sign out
@@ -34,7 +34,10 @@ export function Account({
         try {
           const message = await authenticate(new FormData(e.currentTarget));
           if (message) setError(message);
-          else { setRegister(false); changed(await currentCustomer()); }
+          else {
+            setRegister(false);
+            await changed();
+          }
         } catch {
           setError("Unable to access your account. Try again.");
         } finally {

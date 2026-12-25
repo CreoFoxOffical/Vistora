@@ -17,7 +17,8 @@ import {
 
 import { products, money, type Bag } from "./catalog";
 import { Account } from "./account";
-import { currentCustomer } from "./orders";
+import { editShopping, type Edit, type Shopping } from "./catalog";
+import { shoppingSession, updateShopping } from "./orders";
 import { Checkout, History } from "./checkout";
 const categories = [
   "All categories",
@@ -60,33 +61,55 @@ export default function Store() {
   const dialog = useRef<HTMLDialogElement>(null);
   const listing = useRef<HTMLElement>(null);
   const [email, setEmail] = useState("");
-  function loadCustomer(user: string, merge = false) {
-    const key = "vistora-v1" + (user ? ":" + user : "");
-    const data = JSON.parse(
-      localStorage.getItem(key) || '{"saved":[],"bag":{}}',
-    );
-    if (merge) {
-      data.saved = [...new Set([...data.saved, ...saved])];
-      for (const [id, n] of Object.entries(bag))
-        data.bag[id] = Math.min(99, (data.bag[id] || 0) + n);
-      localStorage.setItem(key, JSON.stringify(data));
-      localStorage.removeItem("vistora-v1");
-    }
-    setEmail(user);
+  const [syncError, setSyncError] = useState("");
+  const queue = useRef(Promise.resolve());
+  function enqueue(task: () => Promise<void>) {
+    queue.current = queue.current
+      .then(task)
+      .catch(() =>
+        setSyncError(
+          "Could not sync your bag. Reload to recover the last saved version.",
+        ),
+      );
+    return queue.current;
+  }
+  function applyState(data: Shopping) {
     setSaved(data.saved);
     setBag(data.bag);
-    setReady(true);
+  }
+  function loadCustomer(mergeGuest = false) {
+    return enqueue(async () => {
+      const { email: user, state } = await shoppingSession();
+      const key = "vistora-v1" + (user ? ":" + user : "");
+      let next = state ?? { bag: {}, saved: [] };
+      for (const source of user && mergeGuest ? [key, "vistora-v1"] : [key]) {
+        const local = localStorage.getItem(source);
+        if (local) {
+          const stored = JSON.parse(local);
+          next = user ? await updateShopping(user, { merge: stored }) : stored;
+          if (user) localStorage.removeItem(source);
+        }
+      }
+      setEmail(user);
+      applyState(next);
+      setReady(true);
+    });
   }
   useEffect(() => {
-    currentCustomer().then((user) => loadCustomer(user));
+    loadCustomer();
+    const refresh = () => loadCustomer();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, []);
-  useEffect(() => {
-    if (ready)
-      localStorage.setItem(
-        "vistora-v1" + (email ? ":" + email : ""),
-        JSON.stringify({ saved, bag }),
-      );
-  }, [ready, email, saved, bag]);
+  function edit(operation: Edit) {
+    const next = editShopping({ saved, bag }, operation);
+    applyState(next);
+    if (email)
+      enqueue(async () => {
+        applyState(await updateShopping(email, operation));
+      });
+    else localStorage.setItem("vistora-v1", JSON.stringify(next));
+  }
   function open(name: string) {
     setMenu(false);
     setPanel(name);
@@ -102,21 +125,17 @@ export default function Store() {
     );
   }
   function change(id: number, delta: number) {
-    setBag((old) => ({
-      ...old,
-      [id]: Math.min(99, Math.max(0, (old[id] || 0) + delta)),
-    }));
+    edit({ id, action: delta > 0 ? "add" : "subtract" });
   }
   function favorite(id: number) {
     const liked = saved.includes(id);
     return (
       <button
+        disabled={!ready}
         className="favorite"
         aria-label={"Save " + products[id].name}
         aria-pressed={liked}
-        onClick={() =>
-          setSaved(liked ? saved.filter((i) => i !== id) : [...saved, id])
-        }
+        onClick={() => edit({ id, action: liked ? "unsave" : "save" })}
       >
         <Heart size={18} fill={liked ? "currentColor" : "none"} />
       </button>
@@ -140,6 +159,7 @@ export default function Store() {
   if (sort === "Highest rated") results.sort((a, b) => b.rating - a.rating);
   return (
     <>
+      {syncError && <p role="alert">{syncError}</p>}
       <header
         onKeyDown={(e) => {
           if (e.key === "Escape") setMenu(false);
@@ -178,7 +198,11 @@ export default function Store() {
               </button>
             )}
           </form>
-          <button aria-label="Account" onClick={() => open("Account")}>
+          <button
+            disabled={!ready}
+            aria-label="Account"
+            onClick={() => open("Account")}
+          >
             <UserRound />
           </button>
           <button aria-label="Wishlist" onClick={() => browse("Wishlist")}>
@@ -324,9 +348,12 @@ export default function Store() {
           </div>
           {panel === "Checkout" && (
             <Checkout
+              customer={email}
               bag={bag}
               finish={() => {
+                if (!email) localStorage.removeItem("vistora-v1");
                 setBag({});
+                loadCustomer();
                 open("Order confirmed");
               }}
             />
@@ -338,7 +365,10 @@ export default function Store() {
             <>
               <Account
                 email={email}
-                changed={(user) => loadCustomer(user, !!user)}
+                changed={() => {
+                  setReady(false);
+                  return loadCustomer(true);
+                }}
               />
               <button onClick={() => open("My orders")}>
                 My orders <ArrowRight />
@@ -359,6 +389,7 @@ export default function Store() {
                 <button
                   className="primary"
                   onClick={() => {
+                    if (!ready) return;
                     change(active, 1);
                     open("Shopping bag");
                   }}
@@ -382,8 +413,7 @@ export default function Store() {
                           <button
                             className="text-xs text-blue-700"
                             onClick={() => {
-                              setSaved([...new Set([...saved, i])]);
-                              change(i, -bag[i]);
+                              edit({ id: i, action: "later" });
                             }}
                           >
                             Save for later
