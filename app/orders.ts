@@ -34,6 +34,8 @@ function db() {
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
  CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
+ CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,orderId TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,seen INTEGER DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS alertsByOrder ON notifications(orderId);
  CREATE TABLE IF NOT EXISTS shipmentEvents(orderId TEXT,seller TEXT,stage INTEGER,recorded TEXT NOT NULL,PRIMARY KEY(orderId,seller,stage));
  CREATE TABLE IF NOT EXISTS fulfillment(orderId TEXT,seller TEXT,stage INTEGER NOT NULL,tracking TEXT NOT NULL,PRIMARY KEY(orderId,seller));
  CREATE TABLE IF NOT EXISTS coupons(code TEXT PRIMARY KEY,seller TEXT,sku INTEGER,percent INTEGER,expires TEXT,enabled INTEGER DEFAULT 1);
@@ -581,6 +583,17 @@ export async function advanceShipment(
     db()
       .prepare("INSERT INTO shipmentEvents VALUES (?,?,?,?)")
       .run(id, seller, stage + 1, new Date().toISOString());
+    const items = db()
+      .prepare("SELECT sku FROM allocations WHERE orderId=? AND seller=?")
+      .all(id, seller);
+    const catalog = catalogItems();
+    notifyBuyer(
+      id,
+      ["Packed", "Shipped", "Delivered"][stage] +
+        ": " +
+        items.map((row) => catalog[Number(row.sku)].name).join(", ") +
+        (stage === 1 ? " (tracking " + reference + ")" : ""),
+    );
     return true;
   });
 }
@@ -635,6 +648,10 @@ export async function reviewReturn(id: string, sku: number, status: string) {
         seller,
       );
     if (!result.changes) return false;
+    notifyBuyer(
+      id,
+      "Return " + status.toLowerCase() + ": " + catalogItems()[sku].name,
+    );
     if (status === "Received")
       db()
         .prepare(
@@ -1229,4 +1246,46 @@ export async function adjustInventory(
       .run(seller, sku, level);
     return "";
   });
+}
+
+function notifyBuyer(id: string, body: string) {
+  db()
+    .prepare("INSERT INTO notifications(orderId,body,created) VALUES(?,?,?)")
+    .run(id, body, new Date().toISOString());
+}
+export async function unreadCount() {
+  const guest = await owner();
+  if (!guest) return 0;
+  return Number(
+    db()
+      .prepare(
+        "SELECT count(*) AS n FROM notifications n JOIN orders o ON o.id=n.orderId WHERE o.guest=? AND n.seen=0",
+      )
+      .get(guest)?.n,
+  );
+}
+export async function orderUpdates() {
+  const guest = await owner();
+  if (!guest) return [];
+  return db()
+    .prepare(
+      "SELECT n.* FROM notifications n JOIN orders o ON o.id=n.orderId WHERE o.guest=? ORDER BY n.id DESC",
+    )
+    .all(guest)
+    .map((r) => ({
+      id: Number(r.id),
+      order: String(r.orderId).slice(0, 8),
+      body: String(r.body),
+      created: String(r.created),
+      seen: Boolean(r.seen),
+    }));
+}
+export async function readUpdates(through: number) {
+  const guest = await owner();
+  if (!guest || !Number.isSafeInteger(through)) return;
+  db()
+    .prepare(
+      "UPDATE notifications SET seen=1 WHERE id<=? AND orderId IN (SELECT id FROM orders WHERE guest=?)",
+    )
+    .run(through, guest);
 }

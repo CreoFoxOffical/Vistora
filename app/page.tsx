@@ -15,6 +15,8 @@ import {
   Plus,
 } from "lucide-react";
 
+import { Updates } from "./updates";
+import { unreadCount } from "./orders";
 import { Seller } from "./seller";
 import { storefront } from "./orders";
 import { products as initialProducts, money, type Bag } from "./catalog";
@@ -55,6 +57,7 @@ export default function Store() {
   const [section, setSection] = useState("Trending now");
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState(false);
+  const [unread, setUnread] = useState(0);
   const [panel, setPanel] = useState("");
   const imageFor = (id: number) =>
     id < initialProducts.length ? "/" + id + ".webp" : "/listing/" + id;
@@ -105,6 +108,7 @@ export default function Store() {
           if (user) localStorage.removeItem(source);
         }
       }
+      setUnread(await unreadCount());
       setEmail(user);
       applyState(next);
       setReady(true);
@@ -126,6 +130,10 @@ export default function Store() {
     else localStorage.setItem("vistora-v1", JSON.stringify(next));
   }
   function open(name: string) {
+    if (name === "Account")
+      unreadCount()
+        .then(setUnread)
+        .catch(() => setUnread(0));
     setMenu(false);
     setPanel(name);
     dialog.current?.showModal();
@@ -219,6 +227,7 @@ export default function Store() {
             onClick={() => open("Account")}
           >
             <UserRound />
+            {unread > 0 && <sup>{unread}</sup>}
           </button>
           <button aria-label="Wishlist" onClick={() => browse("Wishlist")}>
             <Heart fill={saved.length ? "#152238" : "none"} />
@@ -384,6 +393,9 @@ export default function Store() {
           {panel === "Seller center" && seller === email && (
             <Seller products={products} refresh={refreshCatalog} />
           )}
+          {panel === "Order updates" && (
+            <Updates count={setUnread} orders={() => open("My orders")} />
+          )}
           {panel === "Account" && (
             <>
               <Account
@@ -398,6 +410,10 @@ export default function Store() {
                   Seller center <ArrowRight />
                 </button>
               )}
+              <button onClick={() => open("Order updates")}>
+                Order updates {unread > 0 ? "(" + unread + " unread)" : ""}
+                <ArrowRight />
+              </button>
               <button onClick={() => open("My orders")}>
                 My orders <ArrowRight />
               </button>
