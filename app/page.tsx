@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Search,
   Heart,
+  Link2,
   ShoppingBag,
   UserRound,
   LayoutGrid,
@@ -73,6 +74,13 @@ export default function Store() {
           : old,
     );
   }
+  const [copyMessage, setCopyMessage] = useState("");
+  function clearProductUrl() {
+    const url = new URL(location.href);
+    if (!url.searchParams.has("product")) return;
+    url.searchParams.delete("product");
+    window.history.replaceState(null, "", url);
+  }
   const [active, setActive] = useState(0);
   const [saved, setSaved] = useState<number[]>([]);
   const [bag, setBag] = useState<Bag>({});
@@ -133,6 +141,32 @@ export default function Store() {
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, []);
+  useEffect(() => {
+    if (!ready) return;
+    function readProduct() {
+      const value = new URLSearchParams(location.search).get("product");
+      if (value === null) {
+        if (dialog.current?.getAttribute("aria-label") === "Product details")
+          dialog.current.close();
+        return;
+      }
+      const sku = Number(value);
+      if (
+        !Number.isSafeInteger(sku) ||
+        String(sku) !== value ||
+        !products[sku]
+      ) {
+        open("Product unavailable");
+        return;
+      }
+      setActive(sku);
+      setCopyMessage("");
+      open("Product details");
+    }
+    readProduct();
+    window.addEventListener("popstate", readProduct);
+    return () => window.removeEventListener("popstate", readProduct);
+  }, [ready, products.length]);
   function edit(operation: Edit) {
     const next = editShopping({ saved, bag }, operation, products.length);
     applyState(next);
@@ -143,6 +177,8 @@ export default function Store() {
     else localStorage.setItem("vistora-v1", JSON.stringify(next));
   }
   function open(name: string) {
+    if (name !== "Product details" && name !== "Product unavailable")
+      clearProductUrl();
     if (name === "Account")
       unreadCount()
         .then(setUnread)
@@ -362,6 +398,10 @@ export default function Store() {
                 <button
                   className="card"
                   onClick={() => {
+                    const url = new URL(location.href);
+                    url.searchParams.set("product", String(p.id));
+                    window.history.pushState(null, "", url);
+                    setCopyMessage("");
                     setActive(p.id);
                     open("Product details");
                   }}
@@ -424,6 +464,7 @@ export default function Store() {
       <dialog
         className={panel === "Compare products" ? "comparison" : ""}
         ref={dialog}
+        onClose={clearProductUrl}
         aria-label={panel}
         onClick={(e) => {
           if (e.target === dialog.current) dialog.current.close();
@@ -512,12 +553,56 @@ export default function Store() {
               </button>
             </>
           )}
+          {panel === "Product unavailable" && (
+            <p>
+              This product could not be found. Close this window to browse the
+              store.
+            </p>
+          )}
           {panel === "Product details" && (
             <>
               <img src={imageFor(active)} alt={product.name} />
               <h3>
                 {product.name} · {money(product.price)}
               </h3>
+              <button
+                className="text-blue-700"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(
+                      location.origin +
+                        location.pathname +
+                        "?product=" +
+                        active,
+                    );
+                    setCopyMessage("Link copied.");
+                  } catch {
+                    setCopyMessage("Copy the product link below.");
+                  }
+                }}
+              >
+                <Link2 size={17} />
+                Copy product link
+              </button>
+              {copyMessage && (
+                <div role="status">
+                  {copyMessage}
+                  {copyMessage.startsWith("Copy") && (
+                    <input
+                      className="w-full"
+                      aria-label="Product link"
+                      readOnly
+                      onFocus={(e) => e.target.select()}
+                      value={
+                        location.origin +
+                        location.pathname +
+                        "?product=" +
+                        active
+                      }
+                    />
+                  )}
+                </div>
+              )}
               <p>{product.description}</p>
               <p>{product.stock} available</p>
               <div className="flex gap-4">

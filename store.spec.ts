@@ -187,6 +187,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(buyer.locator("article").first()).toContainText("Sold out");
   await buyer.locator("article .card").first().click();
   await expect(buyer.getByText("Add to bag")).toBeDisabled();
+  await buyer.getByLabel("Close", { exact: true }).click();
   await item.locator('[name="stock"]').fill("3");
   await item.getByText("Save offer").click();
   await expect(item.getByText("Save offer")).toBeEnabled();
@@ -437,6 +438,11 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     )
     .toBeGreaterThan(0);
   await card.click();
+  await expect(buyer).toHaveURL(/product=\d+/);
+  await buyer.reload();
+  await expect(
+    buyer.getByRole("dialog", { name: "Product details" }),
+  ).toBeVisible();
   await expect(buyer.getByText("An easy to read sports timer")).toBeVisible();
   await buyer.getByText("Add to bag").click();
   await buyer.getByText("Guest checkout").click();
@@ -610,4 +616,31 @@ test("combine product filters and preserve comparison", async ({ page }) => {
   await expect(
     page.locator("article").filter({ hasText: "Smart Watch" }),
   ).toContainText("Selected");
+});
+
+test("share a product and navigate browser history", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  await page.getByLabel("Search products").fill("lamp");
+  await page.locator("article .card").click();
+  await expect(page).toHaveURL(/product=2$/);
+  await page.getByText("Copy product link").click();
+  await expect(page.getByText("Link copied.")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    page.url(),
+  );
+  await page.goBack();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await expect(page.getByLabel("Search products")).toHaveValue("lamp");
+  await page.goForward();
+  await expect(page.getByRole("dialog")).toContainText("Ceramic Table Lamp");
+  await page.getByLabel("Close", { exact: true }).click();
+  await expect(page).not.toHaveURL(/product=/);
+  await page.goto("/?product=999999");
+  await expect(
+    page.getByRole("dialog", { name: "Product unavailable" }),
+  ).toBeVisible();
 });
