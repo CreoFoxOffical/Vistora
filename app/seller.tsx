@@ -239,6 +239,14 @@ function Fulfillment({ reference }: { reference: string }) {
       <button disabled={busy} onClick={reload}>
         Refresh orders
       </button>
+      <a
+        href="/pick-list"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="block text-blue-700 underline"
+      >
+        Print pick list
+      </a>
       <p role="status">{message}</p>
       {orders?.length === 0 && <p>No sales yet.</p>}
       {orders && orders.length > 0 && (

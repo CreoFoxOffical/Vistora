@@ -1883,3 +1883,23 @@ export async function salesAlerts(readId?: number) {
       read: Boolean(row.seen),
     }));
 }
+
+export async function sellerPickList() {
+  const seller = await sellerEmail();
+  if (!seller) return null;
+  const catalog = catalogItems();
+  return db()
+    .prepare(
+      `SELECT a.sku,sum(a.units) AS quantity,count(DISTINCT a.orderId) AS orders
+ FROM allocations a JOIN orders o ON o.id=a.orderId LEFT JOIN fulfillment f USING(orderId,seller)
+ WHERE a.seller=? AND coalesce(f.stage,0)=0 AND json_extract(o.summary,'$.cancelledAt') IS NULL
+ GROUP BY a.sku ORDER BY a.sku`,
+    )
+    .all(seller)
+    .map((row) => ({
+      sku: Number(row.sku),
+      name: catalog[Number(row.sku)].name,
+      quantity: Number(row.quantity),
+      orders: Number(row.orders),
+    }));
+}

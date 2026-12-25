@@ -368,6 +368,17 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByText("View sale", { exact: true }).first().click();
   await expect(page.getByText("1 of 2 orders")).toBeVisible();
   await page.getByText("Clear sales filters").click();
+  const pickPopup = page.waitForEvent("popup");
+  await page.getByText("Print pick list").click();
+  const picks = await pickPopup;
+  await expect(
+    picks
+      .getByRole("row")
+      .filter({ hasText: "Smart Watch" })
+      .getByRole("cell")
+      .last(),
+  ).toHaveText("1");
+  await expect(picks.locator("main")).not.toContainText("Demo street");
   const slipPopup = page.waitForEvent("popup");
   await page.getByText("View packing slip").click();
   const slip = await slipPopup;
@@ -389,6 +400,12 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   expect((await visitor.goto(labelPage.url()))?.status()).toBe(404);
   await visitor.close();
   await page.getByText("Mark packed").click();
+  await expect(page.getByLabel("Tracking reference")).toBeVisible();
+  await picks.reload();
+  await expect(
+    picks.getByText("No orders waiting to be packed."),
+  ).toBeVisible();
+  await picks.close();
   await expect(page.getByLabel("Tracking reference")).toBeVisible();
   await buyer.getByText("Refresh tracking").click();
   await buyer.getByText("Track delivery").click();
@@ -829,6 +846,10 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
       await second.goto(activeSlip!.replace("packing-slip", "shipping-label"))
     )?.status(),
   ).toBe(404);
+  await second.goto("/pick-list");
+  await expect(
+    second.getByText("No orders waiting to be packed."),
+  ).toBeVisible();
   await second.close();
 
   await page.getByText("Questions", { exact: true }).click();
