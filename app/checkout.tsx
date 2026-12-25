@@ -1,4 +1,5 @@
 import { deliveryOptions } from "./delivery";
+import { BuyAgain, type ReorderProps } from "./buy-again";
 import { ReviewForm } from "./reviews";
 import { deliveryStages } from "./catalog";
 import { ReturnPanel } from "./returns";
@@ -209,7 +210,10 @@ export function Checkout({
   );
 }
 
-export function History({ refresh }: { refresh: () => Promise<void> }) {
+export function History({
+  refresh,
+  ...props
+}: ReorderProps & { refresh: () => Promise<void> }) {
   const [confirmId, setConfirmId] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -261,6 +265,7 @@ export function History({ refresh }: { refresh: () => Promise<void> }) {
             </p>
           )}
           <b>{money(order.total)}</b>
+          {order.lines && <BuyAgain {...props} id={order.id} />}
           {order.cancelledAt ? (
             <p>
               Cancelled on{" "}

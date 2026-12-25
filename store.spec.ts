@@ -465,6 +465,13 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(
     page.getByRole("row").filter({ hasText: "Trail Timer" }),
   ).toContainText("1,377");
+  await buyer.getByText("Buy again", { exact: true }).first().click();
+  await expect(buyer.getByText(/Previously.*1,377/)).toBeVisible();
+  await expect(buyer.getByText(/Items subtotal.*1,530/)).toBeVisible();
+  await buyer.getByText("Add available items").click();
+  await expect(
+    buyer.getByRole("dialog", { name: "Shopping bag" }),
+  ).toContainText("Trail Timer");
   await buyer.close();
 });
 

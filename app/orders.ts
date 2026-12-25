@@ -156,6 +156,7 @@ async function owner() {
   return guest && /^[a-f0-9-]{36}$/.test(guest) ? guest : undefined;
 }
 export type Receipt = {
+  lines?: { sku: number; quantity: number; price: number }[];
   delivery?: ReturnType<typeof deliveryOptions>[number];
   coupon?: string;
   discount?: number;
@@ -245,6 +246,7 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
     if (data.get("price" + key) !== String(price))
       return "Price changed. Reload and review your bag.";
     if (offer && offer.stock < n) return "Insufficient stock for " + p.name;
+    (receipt.lines ??= []).push({ sku: Number(key), quantity: n, price });
     receipt.total += n * price;
   }
   if (!receipt.items.length) return "Your bag is empty.";
@@ -281,6 +283,8 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
       receipt.coupon = code;
       receipt.discount = deal.discount;
       receipt.total -= deal.discount;
+      const discounted = receipt.lines?.find((line) => line.sku === deal.sku);
+      if (discounted) discounted.price -= deal.perUnit;
     }
     const delivery = deliveryOptions(address[5], receipt.total).find(
       (option) => option.method === data.get("delivery"),
@@ -1288,4 +1292,56 @@ export async function readUpdates(through: number) {
       "UPDATE notifications SET seen=1 WHERE id<=? AND orderId IN (SELECT id FROM orders WHERE guest=?)",
     )
     .run(through, guest);
+}
+
+export async function reorder(
+  id: string,
+  email: string,
+  guestBag: Bag,
+  confirmation?: string,
+) {
+  const user = await owner();
+  if (
+    !user ||
+    (email ? "customer:" + email !== user : user.startsWith("customer:"))
+  )
+    throw Error("Session changed");
+  return transaction(() => {
+    const row = db()
+      .prepare("SELECT summary FROM orders WHERE id=? AND guest=?")
+      .get(id, user);
+    if (!row) throw Error("Order unavailable");
+    const receipt: Receipt = JSON.parse(String(row.summary));
+    const state: Shopping = email
+      ? readShopping(email)
+      : { bag: { ...guestBag }, saved: [] };
+    const catalog = catalogItems();
+    const lines = (receipt.lines ?? []).map((line) => {
+      const offer = bestOffer(line.sku);
+      const product = catalog[line.sku];
+      const price = offer?.price ?? product?.price ?? 0;
+      const stock = offer?.stock ?? (product ? 99 : 0);
+      const existing = Number(state.bag[line.sku] || 0);
+      if (!Number.isSafeInteger(existing) || existing < 0)
+        throw Error("Invalid quantity");
+      const add = Math.max(
+        0,
+        Math.min(line.quantity, Math.min(stock, 99) - existing),
+      );
+      if (add) state.bag[line.sku] = existing + add;
+      return {
+        ...line,
+        name: product?.name ?? "Unavailable item",
+        current: price,
+        existing,
+        add,
+        stock,
+      };
+    });
+    const accepted =
+      confirmation === JSON.stringify(lines) &&
+      lines.some((line) => line.add > 0);
+    if (accepted && email) writeShopping(email, state);
+    return { lines, state: accepted ? state : null };
+  });
 }

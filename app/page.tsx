@@ -388,7 +388,18 @@ export default function Store() {
             />
           )}
           {(panel === "Order confirmed" || panel === "My orders") && (
-            <History refresh={refreshCatalog} />
+            <History
+              refresh={refreshCatalog}
+              email={email}
+              bag={bag}
+              add={async (state) => {
+                if (!email)
+                  localStorage.setItem("vistora-v1", JSON.stringify(state));
+                applyState(state);
+                open("Shopping bag");
+                await refreshCatalog();
+              }}
+            />
           )}
           {panel === "Seller center" && seller === email && (
             <Seller products={products} refresh={refreshCatalog} />
