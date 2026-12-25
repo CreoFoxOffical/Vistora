@@ -265,6 +265,14 @@ export function History({
             </p>
           )}
           <b>{money(order.total)}</b>
+          <a
+            className="block mt-2 text-blue-700"
+            href={"/receipt/" + order.id}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            View receipt
+          </a>
           {order.lines && <BuyAgain {...props} id={order.id} />}
           {order.cancelledAt ? (
             <p>

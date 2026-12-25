@@ -1345,3 +1345,12 @@ export async function reorder(
     return { lines, state: accepted ? state : null };
   });
 }
+
+export async function orderReceipt(id: string): Promise<Receipt | null> {
+  const user = await owner();
+  if (!user || typeof id !== "string" || id.length !== 36) return null;
+  const row = db()
+    .prepare("SELECT summary FROM orders WHERE id=? AND guest=?")
+    .get(id, user);
+  return row ? JSON.parse(String(row.summary)) : null;
+}

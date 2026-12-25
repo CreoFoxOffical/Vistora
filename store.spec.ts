@@ -48,6 +48,20 @@ test("guest shopping", async ({ page, browser }) => {
     page.getByText(total.replace("Total ", ""), { exact: true }),
   ).toBeVisible();
   await expect(page.getByText(/Demo order #/).first()).toBeVisible();
+  const popup = page.waitForEvent("popup");
+  await page.getByText("View receipt").first().click();
+  const receipt = await popup;
+  await expect(receipt.getByText("Express delivery")).toBeVisible();
+  await expect(
+    receipt.getByText(total.replace("Total ", ""), { exact: true }),
+  ).toBeVisible();
+  await receipt.emulateMedia({ media: "print" });
+  await expect(receipt.getByText("Print or save PDF")).toBeHidden();
+  const stranger = await browser.newPage();
+  const response = await stranger.goto(receipt.url());
+  expect(response?.status()).toBe(404);
+  await stranger.close();
+  await receipt.close();
   await page.reload();
   await page.getByLabel("Account").click();
   const email = crypto.randomUUID() + "@example.com";
@@ -70,6 +84,14 @@ test("guest shopping", async ({ page, browser }) => {
   await expect(other.getByText(email)).toBeVisible();
   await other.getByText("My orders").click();
   await expect(other.getByText(/Demo order #/)).toHaveCount(1);
+  const signedPopup = other.waitForEvent("popup");
+  await other.getByText("View receipt").click();
+  const signedReceipt = await signedPopup;
+  await expect(signedReceipt.getByText("Order receipt")).toBeVisible();
+  await expect(signedReceipt.locator("dl")).toContainText(
+    total.replace("Total ", ""),
+  );
+  await signedReceipt.close();
   await other.getByText("Cancel order", { exact: true }).click();
   await other.getByText("Keep order").click();
   await other.getByText("Cancel order", { exact: true }).click();
@@ -465,6 +487,13 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(
     page.getByRole("row").filter({ hasText: "Trail Timer" }),
   ).toContainText("1,377");
+  const popup = buyer.waitForEvent("popup");
+  await buyer.getByText("View receipt").first().click();
+  const receipt = await popup;
+  await expect(receipt.getByText("Coupon TRAIL10")).toBeVisible();
+  await expect(receipt.locator("dl")).toContainText("1,530");
+  await expect(receipt.locator("dl")).toContainText("1,377");
+  await receipt.close();
   await buyer.getByText("Buy again", { exact: true }).first().click();
   await expect(buyer.getByText(/Previously.*1,377/)).toBeVisible();
   await expect(buyer.getByText(/Items subtotal.*1,530/)).toBeVisible();
