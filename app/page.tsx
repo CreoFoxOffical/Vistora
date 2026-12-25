@@ -24,6 +24,7 @@ import { Account } from "./account";
 import { editShopping, type Edit, type Shopping } from "./catalog";
 import { shoppingSession, updateShopping } from "./orders";
 import { ProductReviews } from "./reviews";
+import { ProductFilters, emptyFilters, matchesFilters } from "./filters";
 import { Comparison } from "./comparison";
 import { Checkout, History } from "./checkout";
 const categories = [
@@ -76,6 +77,7 @@ export default function Store() {
   const [saved, setSaved] = useState<number[]>([]);
   const [bag, setBag] = useState<Bag>({});
   const [ready, setReady] = useState(false);
+  const [filters, setFilters] = useState(emptyFilters);
   const [sort, setSort] = useState("Featured");
   const dialog = useRef<HTMLDialogElement>(null);
   const listing = useRef<HTMLElement>(null);
@@ -150,6 +152,7 @@ export default function Store() {
     dialog.current?.showModal();
   }
   function browse(name: string) {
+    setFilters(emptyFilters);
     setSection(name);
     setMenu(false);
     setQuery("");
@@ -181,6 +184,11 @@ export default function Store() {
   const results = products
     .map((p, id) => ({ ...p, id }))
     .filter((p) => {
+      if (
+        (query.trim() || section !== "Trending now") &&
+        !matchesFilters(p, filters)
+      )
+        return false;
       if (query.trim())
         return (p.name + " " + p.category)
           .toLowerCase()
@@ -331,11 +339,20 @@ export default function Store() {
               </select>
             )}
           </div>
+          {(query.trim() || section !== "Trending now") && (
+            <ProductFilters
+              filters={filters}
+              update={setFilters}
+              count={results.length}
+            />
+          )}
           {!results.length && (
             <p>
-              {query.trim()
-                ? "No matching products."
-                : "Your wishlist is empty."}
+              {Object.values(filters).some(Boolean)
+                ? "No products match these filters."
+                : !query.trim() && section === "Wishlist"
+                  ? "Your wishlist is empty."
+                  : "No matching products."}
             </p>
           )}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-5">

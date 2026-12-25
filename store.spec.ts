@@ -584,3 +584,30 @@ test("compare across searches on desktop and mobile", async ({ page }) => {
     .click();
   await expect(page.getByText("Compare now")).toHaveCount(0);
 });
+
+test("combine product filters and preserve comparison", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Search products").fill("Electronics");
+  await page.getByText("Filters", { exact: true }).click();
+  await page.getByLabel("Minimum price").fill("2000");
+  await page.getByLabel("Maximum price").fill("1999");
+  await expect(
+    page.getByText("Minimum price exceeds maximum price."),
+  ).toBeVisible();
+  await page.getByLabel("Maximum price").fill("4999");
+  await page.getByLabel("Minimum rating").selectOption("4");
+  await page.getByLabel("In stock only").check();
+  await page.getByLabel("Sort products").selectOption("Lowest price");
+  await expect(page.locator("article").first()).toContainText("Smart Watch");
+  await page.locator("article .compare-toggle").first().click();
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.getByLabel("Maximum price").fill("2000");
+  await expect(
+    page.getByText("No products match these filters."),
+  ).toBeVisible();
+  await page.getByText("Clear filters").click();
+  await expect(page.getByLabel("Search products")).toHaveValue("Electronics");
+  await expect(
+    page.locator("article").filter({ hasText: "Smart Watch" }),
+  ).toContainText("Selected");
+});
