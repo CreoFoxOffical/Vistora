@@ -122,21 +122,34 @@ test("account bag survives sign out", async ({ page }) => {
   await page.locator("article .card").first().click();
   await page.getByText("Add to bag").click();
   await page.getByLabel("Close", { exact: true }).click();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   const email = crypto.randomUUID() + "@example.com";
   await page.getByText("Create account").click();
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill("sample-password");
   await page.getByText("Register", { exact: true }).click();
+  await expect(page.getByText(email)).toBeVisible();
+  await page.getByLabel("Close", { exact: true }).click();
+  await page.locator("article .card").nth(1).click();
+  await page.getByLabel("Close", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Sign out").click();
+  await expect(page.getByText("Sign in", { exact: true })).toBeVisible();
+  await page.getByText("Recently viewed", { exact: true }).click();
+  await expect(page.locator("article")).toHaveCount(1);
+  await expect(page.locator("article")).toContainText("Smart Watch");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill("sample-password");
   await page.getByText("Sign in", { exact: true }).click();
   await expect(page.getByText(email)).toBeVisible();
   await page.getByLabel("Close", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByText("Recently viewed", { exact: true }).click();
+  await expect(page.locator("article")).toHaveCount(1);
+  await expect(page.locator("article")).toContainText("Everyday Sneakers");
   await page.getByLabel("Wishlist", { exact: true }).click();
   await expect(page.locator("article")).toHaveCount(1);
   await page.getByLabel("Shopping bag", { exact: true }).click();
@@ -168,7 +181,7 @@ test("account bag survives sign out", async ({ page }) => {
 });
 test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.goto("/");
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Create account").click();
   await page.getByLabel("Email", { exact: true }).fill("seller@example.com");
   await page.getByLabel("Password", { exact: true }).fill("sample-password");
@@ -211,7 +224,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.getByText("Place demo order").click();
   await expect(buyer.getByText(/Demo order #/).first()).toBeVisible();
   await page.reload();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Seller center").click();
   await expect(item.locator('[name="stock"]')).toHaveValue("2");
   await page.getByRole("button", { name: "Stock", exact: true }).click();
@@ -223,7 +236,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.getByText("Confirm cancellation").click();
   await expect(buyer.getByText(/Cancelled on/)).toBeVisible();
   await page.reload();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Seller center").click();
   await expect(item.locator('[name="stock"]')).toHaveValue("3");
   await page.getByText("Sales orders").click();
@@ -308,7 +321,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.getByText("Mark all as read").click();
   await expect(buyer.getByText("All caught up.")).toBeVisible();
   await page.reload();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Order updates", { exact: true }).click();
   await expect(page.getByText("No updates yet.")).toBeVisible();
   await buyer.reload();
@@ -318,7 +331,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.getByText("My orders").click();
   await expect(buyer.getByText("Return: Received")).toBeVisible();
   await page.reload();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Seller center").click();
   await expect(item.locator('[name="stock"]')).toHaveValue("3");
   await page.getByRole("button", { name: "Stock", exact: true }).click();
@@ -383,7 +396,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await admin.getByText("Request changes").click();
   await expect(admin.getByText("Feedback sent.")).toBeVisible();
   await page.reload();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Seller center").click();
   await expect(page.getByText("Specify the display type")).toBeVisible();
   await page.getByText("Revise listing").click();
@@ -406,7 +419,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(admin.getByText(/Access denied/)).toBeVisible();
   await admin.close();
   await page.reload();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Seller center").click();
   await page.getByText("Coupons", { exact: true }).click();
   await page
@@ -475,7 +488,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.getByText("Place demo order").click();
   await expect(buyer.getByText(/Trail Timer.*Confirmed/)).toBeVisible();
   await page.reload();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Seller center").click();
   await expect(
     page
@@ -516,7 +529,7 @@ test("recover a verified account and revoke previous sessions", async ({
 }) => {
   const email = "reset@example.com";
   await page.goto("/");
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Create account").click();
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill("first-password");
@@ -548,7 +561,7 @@ test("recover a verified account and revoke previous sessions", async ({
   await other.getByText("Update password").click();
   await expect(other.getByText(/Password updated/)).toBeVisible();
   await page.reload();
-  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await expect(page.getByText("Sign in", { exact: true })).toBeVisible();
   await other.getByText("Back to sign in").click();
   await other.getByLabel("Email", { exact: true }).fill(email);
@@ -643,4 +656,28 @@ test("share a product and navigate browser history", async ({
   await expect(
     page.getByRole("dialog", { name: "Product unavailable" }),
   ).toBeVisible();
+});
+
+test("recent views are unique, ordered and removable", async ({ page }) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Account", exact: true }),
+  ).toBeEnabled();
+  for (const n of [0, 1, 0]) {
+    await page.locator("article .card").nth(n).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+  }
+  await page.reload();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByText("Recently viewed", { exact: true }).click();
+  await expect(page.locator("article")).toHaveCount(2);
+  await expect(page.locator("article").first()).toContainText("Smart Watch");
+  await page.getByLabel("Remove Smart Watch from history").click();
+  await expect(page.locator("article")).toHaveCount(1);
+  await page.getByText("Clear viewing history").click();
+  await expect(page.getByText("No recently viewed products.")).toBeVisible();
 });

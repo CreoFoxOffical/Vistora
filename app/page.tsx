@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { Updates } from "./updates";
+import { recentViews } from "./orders";
 import { unreadCount } from "./orders";
 import { Seller } from "./seller";
 import { storefront } from "./orders";
@@ -98,6 +99,40 @@ export default function Store() {
     setProducts(catalog.items);
     setSeller(catalog.seller);
   }
+  const [recent, setRecent] = useState<number[]>([]);
+  const [historyError, setHistoryError] = useState("");
+  function historyAction(
+    operation: "list" | "view" | "clear" | "remove",
+    id = -1,
+    user = email,
+  ) {
+    return enqueue(async () => {
+      try {
+        const key = "vistora-recent";
+        let next: number[] = [];
+        if (user) next = await recentViews(user, operation, id);
+        else {
+          if (operation !== "clear") {
+            const stored = JSON.parse(localStorage.getItem(key) ?? "[]");
+            if (Array.isArray(stored))
+              next = stored
+                .filter((n) => Number.isSafeInteger(n) && n >= 0 && n !== id)
+                .slice(0, 12);
+            if (operation === "view") next = [id, ...next].slice(0, 12);
+          }
+          if (operation === "clear") localStorage.removeItem(key);
+          else if (operation !== "list")
+            localStorage.setItem(key, JSON.stringify(next));
+        }
+        setRecent(next);
+        setHistoryError("");
+      } catch {
+        setHistoryError(
+          "Could not update recently viewed products. Please reload.",
+        );
+      }
+    });
+  }
   const [email, setEmail] = useState("");
   const [syncError, setSyncError] = useState("");
   const queue = useRef(Promise.resolve());
@@ -131,6 +166,7 @@ export default function Store() {
       }
       setUnread(await unreadCount());
       setEmail(user);
+      historyAction("list", -1, user);
       applyState(next);
       setReady(true);
     });
@@ -159,6 +195,7 @@ export default function Store() {
         open("Product unavailable");
         return;
       }
+      historyAction("view", sku);
       setActive(sku);
       setCopyMessage("");
       open("Product details");
@@ -187,8 +224,13 @@ export default function Store() {
     setPanel(name);
     dialog.current?.showModal();
   }
+  function closeDialog() {
+    clearProductUrl();
+    dialog.current?.close();
+  }
   function browse(name: string) {
     setFilters(emptyFilters);
+    if (name === "Recently viewed") setSort("Featured");
     setSection(name);
     setMenu(false);
     setQuery("");
@@ -230,9 +272,12 @@ export default function Store() {
           .toLowerCase()
           .includes(query.trim().toLowerCase());
       if (section === "Trending now") return p.id < 4;
+      if (section === "Recently viewed") return recent.includes(p.id);
       if (section === "Wishlist") return saved.includes(p.id);
       return section === categories[0] || section === p.category;
     });
+  if (section === "Recently viewed" && !query.trim() && sort === "Featured")
+    results.sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id));
   if (sort === "Lowest price") results.sort((a, b) => a.price - b.price);
   if (sort === "Highest rated") results.sort((a, b) => b.rating - a.rating);
   return (
@@ -370,7 +415,13 @@ export default function Store() {
                 onChange={(e) => setSort(e.target.value)}
               >
                 {["Featured", "Lowest price", "Highest rated"].map((s) => (
-                  <option key={s}>{s}</option>
+                  <option key={s}>
+                    {s === "Featured" &&
+                    section === "Recently viewed" &&
+                    !query.trim()
+                      ? "Most recent"
+                      : s}
+                  </option>
                 ))}
               </select>
             )}
@@ -382,13 +433,28 @@ export default function Store() {
               count={results.length}
             />
           )}
+          {section === "Recently viewed" && !query.trim() && (
+            <>
+              {historyError && <p role="alert">{historyError}</p>}
+              {recent.length > 0 && (
+                <button
+                  className="mb-4 text-blue-700"
+                  onClick={() => historyAction("clear")}
+                >
+                  Clear viewing history
+                </button>
+              )}
+            </>
+          )}
           {!results.length && (
             <p>
               {Object.values(filters).some(Boolean)
                 ? "No products match these filters."
                 : !query.trim() && section === "Wishlist"
                   ? "Your wishlist is empty."
-                  : "No matching products."}
+                  : section === "Recently viewed" && !query.trim()
+                    ? "No recently viewed products."
+                    : "No matching products."}
             </p>
           )}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
@@ -402,6 +468,7 @@ export default function Store() {
                     url.searchParams.set("product", String(p.id));
                     window.history.pushState(null, "", url);
                     setCopyMessage("");
+                    historyAction("view", p.id);
                     setActive(p.id);
                     open("Product details");
                   }}
@@ -427,6 +494,15 @@ export default function Store() {
                 >
                   {compared.includes(p.id) ? "Selected" : "+ Compare"}
                 </button>
+                {section === "Recently viewed" && !query.trim() && (
+                  <button
+                    className="text-sm mt-2"
+                    aria-label={"Remove " + p.name + " from history"}
+                    onClick={() => historyAction("remove", p.id)}
+                  >
+                    Remove from history
+                  </button>
+                )}
               </article>
             ))}
           </div>
@@ -464,16 +540,16 @@ export default function Store() {
       <dialog
         className={panel === "Compare products" ? "comparison" : ""}
         ref={dialog}
-        onClose={clearProductUrl}
+        onCancel={clearProductUrl}
         aria-label={panel}
         onClick={(e) => {
-          if (e.target === dialog.current) dialog.current.close();
+          if (e.target === dialog.current) closeDialog();
         }}
       >
         <div className="space-y-5">
           <div className="heading">
             <h2>{panel}</h2>
-            <button aria-label="Close" onClick={() => dialog.current?.close()}>
+            <button aria-label="Close" onClick={closeDialog}>
               <X />
             </button>
           </div>
@@ -544,6 +620,9 @@ export default function Store() {
               <button onClick={() => open("Order updates")}>
                 Order updates {unread > 0 ? "(" + unread + " unread)" : ""}
                 <ArrowRight />
+              </button>
+              <button onClick={() => browse("Recently viewed")}>
+                Recently viewed <ArrowRight />
               </button>
               <button onClick={() => open("My orders")}>
                 My orders <ArrowRight />
@@ -678,7 +757,7 @@ export default function Store() {
             ) : (
               <p>Your bag is empty.</p>
             ))}
-          <button onClick={() => dialog.current?.close()}>
+          <button onClick={closeDialog}>
             Continue shopping <ArrowRight size={16} />
           </button>
         </div>

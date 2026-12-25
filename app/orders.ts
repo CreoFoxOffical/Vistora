@@ -47,6 +47,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS codes(email TEXT PRIMARY KEY,token TEXT,digest TEXT,expires INTEGER,tries INTEGER);
  CREATE TABLE IF NOT EXISTS reviewers(email TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY,listing INTEGER,reviewer TEXT,product TEXT,status TEXT,note TEXT,created TEXT);
+ CREATE TABLE IF NOT EXISTS recentViews(email TEXT,sku INTEGER,PRIMARY KEY(email,sku));
  CREATE TABLE IF NOT EXISTS customers(email TEXT PRIMARY KEY,password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT NOT NULL, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS resets(email TEXT PRIMARY KEY,digest TEXT,expires INTEGER);
@@ -1353,4 +1354,41 @@ export async function orderReceipt(id: string): Promise<Receipt | null> {
     .prepare("SELECT summary FROM orders WHERE id=? AND guest=?")
     .get(id, user);
   return row ? JSON.parse(String(row.summary)) : null;
+}
+
+export async function recentViews(
+  email: string,
+  operation: "view" | "clear" | "remove" | "list",
+  sku: number,
+) {
+  if (!email || (await currentCustomer()) !== email)
+    throw Error("Session changed");
+  const store = db();
+  if (operation === "clear")
+    store.prepare("DELETE FROM recentViews WHERE email=?").run(email);
+  if (operation === "remove" || operation === "view") {
+    if (!Number.isSafeInteger(sku) || sku < 0 || !catalogItems()[sku])
+      throw Error("Unknown product");
+    if (operation === "remove")
+      store
+        .prepare("DELETE FROM recentViews WHERE email=? AND sku=?")
+        .run(email, sku);
+    else
+      transaction(() => {
+        store
+          .prepare("INSERT OR REPLACE INTO recentViews VALUES (?,?)")
+          .run(email, sku);
+        store
+          .prepare(
+            "DELETE FROM recentViews WHERE email=? AND rowid NOT IN (SELECT rowid FROM recentViews WHERE email=? ORDER BY rowid DESC LIMIT 12)",
+          )
+          .run(email, email);
+      });
+  }
+  return store
+    .prepare(
+      "SELECT sku FROM recentViews WHERE email=? ORDER BY rowid DESC LIMIT 12",
+    )
+    .all(email)
+    .map((row) => Number(row.sku));
 }
