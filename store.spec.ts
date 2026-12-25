@@ -242,11 +242,39 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await form.getByLabel("Product photo").setInputFiles("public/0.webp");
   await form.getByLabel("Unit price").fill("1530");
   await form.getByLabel("Opening stock").fill("6");
-  await form.getByText("Publish product").click();
-  await expect(form.getByText("Product published.")).toBeVisible();
+  await form.getByText("Submit for review").click();
+  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
   await buyer.goto("/");
   await buyer.getByLabel("Search products").fill("Trail Timer");
   const card = buyer.locator("article .card");
+  await expect(buyer.getByText("No matching products.")).toBeVisible();
+  const admin = await browser.newPage();
+  await admin.goto("/admin");
+  await admin.getByLabel("Review key").fill("local-test-review-key-only");
+  await admin.getByText("Open queue").click();
+  await admin
+    .getByLabel("Feedback for seller")
+    .fill("Specify the display type");
+  await admin.getByText("Request changes").click();
+  await expect(admin.getByText("Feedback sent.")).toBeVisible();
+  await page.reload();
+  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByText("Seller center").click();
+  await expect(page.getByText("Specify the display type")).toBeVisible();
+  await page.getByText("Revise listing").click();
+  await form
+    .getByLabel("Description")
+    .fill("An easy to read sports timer with a digital display");
+  await form.getByLabel("Product photo").setInputFiles("public/0.webp");
+  await form.getByText("Submit for review").click();
+  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await admin.getByText("Refresh queue").click();
+  await expect(admin.getByText(/with a digital display/)).toBeVisible();
+  await admin.getByText("Approve listing").click();
+  await expect(admin.getByText("Listing published.")).toBeVisible();
+  await admin.close();
+  await buyer.reload();
+  await buyer.getByLabel("Search products").fill("Trail Timer");
   await expect(card).toHaveCount(1);
   await expect(card.locator("img")).toHaveJSProperty("complete", true);
   await expect

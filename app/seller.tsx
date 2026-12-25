@@ -2,6 +2,7 @@ import { ReturnPanel } from "./returns";
 import { useEffect, useState } from "react";
 import { sellerOrders, advanceShipment } from "./orders";
 import { deliveryStages } from "./catalog";
+import { mySubmissions } from "./orders";
 import { createListing, inventory, publishOffer } from "./orders";
 import { products as seeds } from "./catalog";
 
@@ -210,74 +211,129 @@ function Fulfillment() {
 function NewListing({ reload }: { reload: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [entries, setEntries] = useState<
+    Awaited<ReturnType<typeof mySubmissions>>
+  >([]);
+  const [revision, setRevision] = useState<number>();
+  const draft = entries.find((row) => row.id === revision);
+  async function load() {
+    setEntries(await mySubmissions());
+    setRevision(undefined);
+  }
+  useEffect(() => {
+    load().catch(() => setStatus("Could not load submissions."));
+  }, []);
   return (
-    <details className="rounded-xl border p-4">
-      <summary className="cursor-pointer font-semibold">Add product</summary>
-      <form
-        className="checkout mt-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const form = e.currentTarget;
-          setBusy(true);
-          try {
-            const error = await createListing(new FormData(form));
-            if (error) {
-              setStatus(error);
-              return;
+    <>
+      {entries.map((row) => (
+        <div key={row.id} className="border-t py-2">
+          <b>{row.name}</b>
+          <p>{row.status}</p>
+          {row.note && (
+            <>
+              <p>{row.note}</p>
+              <button onClick={() => setRevision(row.id)}>
+                Revise listing
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+      <details open={!!draft} className="rounded-xl border p-4">
+        <summary className="cursor-pointer font-semibold">Add product</summary>
+        <form
+          key={revision ?? "new"}
+          className="checkout mt-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            setBusy(true);
+            try {
+              const error = await createListing(new FormData(form));
+              if (error) {
+                setStatus(error);
+                return;
+              }
+              form.reset();
+              setStatus("Submitted for review.");
+              await load();
+              await reload();
+            } catch {
+              setStatus("Check your listings before trying again.");
+            } finally {
+              setBusy(false);
             }
-            form.reset();
-            setStatus("Product published.");
-            await reload();
-          } catch {
-            setStatus("Check your listings before trying again.");
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <label>
-          Product name
-          <input required name="name" maxLength={90} />
-        </label>
-        <label>
-          Product category
-          <select className="block w-full border p-2" name="category">
-            {[...new Set(seeds.map((p) => p.category))].map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Description
-          <textarea
-            className="block w-full border p-2"
-            name="description"
-            required
-            maxLength={1200}
-          />
-        </label>
-        <label>
-          Product photo (JPEG, PNG or WebP, up to 800 KB)
-          <input
-            required
-            name="photo"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-          />
-        </label>
-        <label>
-          Unit price (INR)
-          <input name="price" type="number" min="1" max="10000000" required />
-        </label>
-        <label>
-          Opening stock
-          <input type="number" name="stock" min="1" max="100000" required />
-        </label>
-        <button className="primary" disabled={busy}>
-          Publish product
-        </button>
-        <p role="status">{status}</p>
-      </form>
-    </details>
+          }}
+        >
+          <input type="hidden" name="revision" value={revision ?? ""} />
+          <label>
+            Product name
+            <input
+              required
+              name="name"
+              defaultValue={draft?.name}
+              maxLength={90}
+            />
+          </label>
+          <label>
+            Product category
+            <select
+              className="block w-full border p-2"
+              name="category"
+              defaultValue={draft?.category}
+            >
+              {[...new Set(seeds.map((p) => p.category))].map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Description
+            <textarea
+              className="block w-full border p-2"
+              name="description"
+              defaultValue={draft?.description}
+              required
+              maxLength={1200}
+            />
+          </label>
+          <label>
+            Product photo (JPEG, PNG or WebP, up to 800 KB)
+            <input
+              required
+              name="photo"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+            />
+          </label>
+          <label>
+            Unit price (INR)
+            <input
+              name="price"
+              defaultValue={draft?.price}
+              type="number"
+              min="1"
+              max="10000000"
+              required
+            />
+          </label>
+          <label>
+            Opening stock
+            <input
+              type="number"
+              name="stock"
+              defaultValue={draft?.stock}
+              min="1"
+              max="100000"
+              required
+            />
+          </label>
+          <button className="primary" disabled={busy}>
+            Submit for review
+          </button>
+          <p role="status">{status}</p>
+        </form>
+      </details>
+    </>
   );
 }

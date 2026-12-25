@@ -23,6 +23,7 @@ function db() {
     );
     database.exec(`CREATE TABLE IF NOT EXISTS orders(
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY,seller TEXT,name TEXT,category TEXT,description TEXT,image BLOB,price INTEGER,stock INTEGER,status TEXT DEFAULT 'Pending',note TEXT DEFAULT '');
  CREATE TABLE IF NOT EXISTS listings(sku INTEGER PRIMARY KEY,seller TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,description TEXT NOT NULL,image BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
  CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
@@ -663,14 +664,113 @@ export async function createListing(form: FormData) {
   } catch {
     return "Unable to read this image.";
   }
+
+  const revision = Number(form.get("revision"));
+  if (revision) {
+    const result = db()
+      .prepare(
+        "UPDATE submissions SET id=(SELECT max(id)+1 FROM submissions),name=?,category=?,description=?,image=?,price=?,stock=?,status='Pending',note='' WHERE id=? AND seller=? AND status='Needs changes'",
+      )
+      .run(name, category, description, photo, price, stock, revision, seller);
+    return result.changes ? "" : "Refresh your submissions before editing.";
+  }
+  db()
+    .prepare(
+      "INSERT INTO submissions(seller,name,category,description,image,price,stock) VALUES (?,?,?,?,?,?,?)",
+    )
+    .run(seller, name, category, description, photo, price, stock);
+  return "";
+}
+
+export async function mySubmissions() {
+  const seller = await sellerEmail();
+  if (!seller) throw Error("Seller access required");
+  return db()
+    .prepare(
+      "SELECT id,name,category,description,price,stock,status,note FROM submissions WHERE seller=? AND status!='Published' ORDER BY id DESC",
+    )
+    .all(seller)
+    .map((row) => ({
+      id: Number(row.id),
+      name: String(row.name),
+      category: String(row.category),
+      description: String(row.description),
+      price: Number(row.price),
+      stock: Number(row.stock),
+      status: String(row.status),
+      note: String(row.note),
+    }));
+}
+
+function requireAdmin(key: string) {
+  const secret = process.env.VISTORA_REVIEW_KEY;
+  if (!secret || secret.length < 24 || key !== secret)
+    throw Error("Review access denied");
+}
+
+export async function pendingListings(key: string) {
+  requireAdmin(key);
+  return db()
+    .prepare(
+      "SELECT * FROM submissions WHERE status='Pending' ORDER BY id LIMIT 12",
+    )
+    .all()
+    .map((row) => ({
+      id: Number(row.id),
+      seller: String(row.seller),
+      name: String(row.name),
+      description: String(row.description),
+      category: String(row.category),
+      price: Number(row.price),
+      stock: Number(row.stock),
+      image:
+        "data:image/webp;base64," +
+        Buffer.from(row.image as Uint8Array).toString("base64"),
+    }));
+}
+
+export async function moderateListing(
+  key: string,
+  id: number,
+  note: string,
+  approve: boolean,
+) {
+  requireAdmin(key);
+  if (
+    typeof approve !== "boolean" ||
+    typeof note !== "string" ||
+    note.length > 400 ||
+    (!approve && !note.trim())
+  )
+    return false;
   return transaction(() => {
-    const sku = catalogItems().length;
+    const row = db()
+      .prepare("SELECT * FROM submissions WHERE id=? AND status='Pending'")
+      .get(id);
+    if (!row) return false;
+    if (approve) {
+      const sku = catalogItems().length;
+      db()
+        .prepare("INSERT INTO listings VALUES (?,?,?,?,?,?)")
+        .run(
+          sku,
+          row.seller,
+          row.name,
+          row.category,
+          row.description,
+          row.image,
+        );
+      db()
+        .prepare("INSERT INTO offers VALUES (?,?,?,?)")
+        .run(row.seller, sku, row.price, row.stock);
+    }
     db()
-      .prepare("INSERT INTO listings VALUES (?,?,?,?,?,?)")
-      .run(sku, seller, name, category, description, photo);
-    db()
-      .prepare("INSERT INTO offers VALUES (?,?,?,?)")
-      .run(seller, sku, price, stock);
-    return "";
+      .prepare("UPDATE submissions SET status=?,note=?,image=NULL WHERE id=?")
+      .run(
+        approve ? "Published" : "Needs changes",
+        approve ? "" : note.trim(),
+        id,
+      );
+    return true;
   });
 }
