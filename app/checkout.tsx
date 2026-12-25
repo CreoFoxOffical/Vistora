@@ -13,19 +13,21 @@ import { CouponBox, type Deal } from "./coupons";
 import { placeOrder, historyForGuest, type Receipt } from "./orders";
 
 export function Checkout({
+  initialPin,
   initialDeal,
   products,
   bag,
   finish,
   customer,
 }: {
+  initialPin: string;
   initialDeal: Deal | null;
   products: typeof initialProducts;
   customer: string;
   bag: Bag;
   finish: () => void;
 }) {
-  const [pin, setPin] = useState("");
+  const [pin, setPin] = useState(initialPin);
   const [method, setMethod] = useState("Standard");
   const [saving, setSaving] = useState(initialDeal?.discount ?? 0);
   const [profile, setProfile] = useState({ name: "", phone: "" });

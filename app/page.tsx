@@ -31,6 +31,7 @@ import { ProductReviews } from "./reviews";
 import { ProductFilters, emptyFilters, matchesFilters } from "./filters";
 import { Comparison } from "./comparison";
 import { BagCoupon, type Deal } from "./coupons";
+import { DeliveryEstimate } from "./delivery-estimate";
 import { Checkout, History } from "./checkout";
 const categories = [
   "All categories",
@@ -140,6 +141,7 @@ export default function Store() {
       }
     });
   }
+  const [destination, setDestination] = useState("");
   const [email, setEmail] = useState("");
   const [syncError, setSyncError] = useState("");
   const queue = useRef(Promise.resolve());
@@ -183,6 +185,7 @@ export default function Store() {
         }
       }
       setUnread(await unreadCount());
+      if (user !== email) setDestination("");
       setEmail(user);
       historyAction("list", -1, user);
       applyState(next);
@@ -661,6 +664,7 @@ export default function Store() {
           )}
           {panel === "Checkout" && (
             <Checkout
+              initialPin={destination}
               initialDeal={coupon}
               products={products}
               customer={email}
@@ -797,6 +801,13 @@ export default function Store() {
               )}
               <p>{product.description}</p>
               <p>{product.stock} available</p>
+              {product.stock > 0 && (
+                <DeliveryEstimate
+                  price={product.price}
+                  pin={destination}
+                  change={setDestination}
+                />
+              )}
               <div className="flex gap-4">
                 <button
                   className="primary"

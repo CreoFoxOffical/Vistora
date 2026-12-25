@@ -21,8 +21,18 @@ test("guest shopping", async ({ page, browser }) => {
   await page.goto("/");
   await page.setViewportSize({ width: 375, height: 800 });
   await page.locator("article .card").first().click();
+  const estimate = page.getByLabel("Delivery PIN code", { exact: true });
+  await estimate.fill("000000");
+  await expect(
+    page.getByText("Enter a valid six-digit PIN code."),
+  ).toBeVisible();
+  await estimate.fill("912345");
+  await expect(page.getByText(/Standard.*6-9 days/)).toBeVisible();
+  await estimate.fill("123456");
+  await expect(page.getByText(/Express.*1-2 days.*129/)).toBeVisible();
   await page.getByText("Add to bag").click();
   await page.getByText("Guest checkout").click();
+  await expect(page.locator('input[name="PIN"]')).toHaveValue("123456");
   for (const [name, value] of Object.entries({
     Name: "Guest",
     Street: "Demo street",
@@ -219,7 +229,10 @@ test("account bag survives sign out", async ({ page }) => {
   await page.locator("article .card").first().click();
   await page.getByText("Add to bag").click();
   await page.getByText("Checkout", { exact: true }).click();
+  await page.locator('input[name="PIN"]').fill("912345");
   await page.getByLabel("Saved addresses").selectOption({ index: 1 });
+  await expect(page.locator('input[name="PIN"]')).toHaveValue("123456");
+  await expect(page.getByRole("radio", { name: /Express/ })).toBeVisible();
   await expect(page.locator('input[name="Street"]')).toHaveValue("Demo street");
   await expect(page.locator('input[name="Name"]')).toHaveValue("Guest");
   await expect(page.locator('input[name="Phone"]')).toHaveValue("9876543210");
