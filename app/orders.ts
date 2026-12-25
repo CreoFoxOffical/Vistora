@@ -21,6 +21,7 @@ function db() {
     database.exec(`CREATE TABLE IF NOT EXISTS orders(
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
+ CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS fulfillment(orderId TEXT,seller TEXT,stage INTEGER NOT NULL,tracking TEXT NOT NULL,PRIMARY KEY(orderId,seller));
  CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
@@ -125,7 +126,12 @@ async function owner() {
 }
 export type Receipt = {
   cancelledAt?: string;
-  shipments?: { sku: number; stage: number; tracking: string }[];
+  shipments?: {
+    request: ReturnInfo | null;
+    sku: number;
+    stage: number;
+    tracking: string;
+  }[];
   id: string;
   items: string[];
   total: number;
@@ -149,6 +155,7 @@ export async function historyForGuest(): Promise<Receipt[]> {
           sku: Number(r.sku),
           stage: Number(r.stage),
           tracking: String(r.tracking),
+          request: returnInfo(receipt.id, Number(r.sku)),
         }));
       return receipt;
     });
@@ -420,6 +427,7 @@ export async function sellerOrders() {
       stage: number;
       tracking: string;
       items: string[];
+      lines: { sku: number; request: ReturnInfo | null }[];
       address: string[];
     }
   >();
@@ -433,8 +441,13 @@ export async function sellerOrders() {
       stage,
       tracking: String(row.tracking),
       items: [],
+      lines: [],
       address: stage < 0 || stage === 3 ? [] : JSON.parse(String(row.address)),
     };
+    shipment.lines.push({
+      sku: Number(row.sku),
+      request: returnInfo(id, Number(row.sku)),
+    });
     shipment.items.push(row.units + " × " + products[Number(row.sku)].name);
     groups.set(id, shipment);
   }
@@ -464,6 +477,66 @@ export async function advanceShipment(
         `INSERT INTO fulfillment VALUES (?,?,?,?) ON CONFLICT(orderId,seller) DO UPDATE SET stage=excluded.stage,tracking=CASE WHEN excluded.stage=2 THEN excluded.tracking ELSE fulfillment.tracking END`,
       )
       .run(id, seller, stage + 1, stage === 1 ? reference : "");
+    return true;
+  });
+}
+
+export type ReturnInfo = { status: string; reason: string };
+function returnInfo(id: string, sku: number): ReturnInfo | null {
+  const row = db()
+    .prepare("SELECT status,reason FROM returns WHERE orderId=? AND sku=?")
+    .get(id, sku);
+  return row
+    ? { status: String(row.status), reason: String(row.reason) }
+    : null;
+}
+
+export async function requestReturn(id: string, sku: number, reason: string) {
+  const guest = await owner();
+  if (
+    !guest ||
+    typeof reason !== "string" ||
+    !reason.trim() ||
+    reason.length > 300
+  )
+    return false;
+  return (
+    db()
+      .prepare(
+        `INSERT OR IGNORE INTO returns
+ SELECT a.orderId,a.sku,?,'Requested' FROM allocations a
+ JOIN orders o ON o.id=a.orderId JOIN fulfillment f USING(orderId,seller)
+ WHERE o.guest=? AND a.orderId=? AND a.sku=? AND f.stage=3 AND json_extract(o.summary,'$.cancelledAt') IS NULL`,
+      )
+      .run(reason.trim(), guest, id, sku).changes === 1
+  );
+}
+
+export async function reviewReturn(id: string, sku: number, status: string) {
+  const seller = await sellerEmail();
+  if (!seller || !["Approved", "Declined", "Received"].includes(status))
+    return false;
+  return transaction(() => {
+    const result = db()
+      .prepare(
+        `UPDATE returns SET status=? WHERE orderId=? AND sku=? AND status=? AND EXISTS(SELECT 1 FROM allocations WHERE orderId=? AND sku=? AND seller=?)`,
+      )
+      .run(
+        status,
+        id,
+        sku,
+        status === "Received" ? "Approved" : "Requested",
+        id,
+        sku,
+        seller,
+      );
+    if (!result.changes) return false;
+    if (status === "Received")
+      db()
+        .prepare(
+          "UPDATE offers SET stock=stock+(SELECT units FROM allocations WHERE orderId=? AND sku=? AND seller=?) WHERE seller=? AND sku=?",
+        )
+        .run(id, sku, seller, seller, sku);
     return true;
   });
 }

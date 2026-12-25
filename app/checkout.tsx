@@ -1,4 +1,5 @@
 import { deliveryStages, products as catalog } from "./catalog";
+import { ReturnPanel } from "./returns";
 import { useState, useEffect } from "react";
 import { money, products as initialProducts, type Bag } from "./catalog";
 import { cancelOrder } from "./orders";
@@ -179,10 +180,20 @@ export function History() {
             <>
               {order.shipments?.length ? (
                 order.shipments.map((line) => (
-                  <p key={line.sku}>
-                    {catalog[line.sku].name} � {deliveryStages[line.stage]}
-                    {line.tracking && " � Tracking " + line.tracking}
-                  </p>
+                  <div key={line.sku} className="my-3">
+                    <p>
+                      {catalog[line.sku].name} - {deliveryStages[line.stage]}{" "}
+                      {line.tracking && " - Tracking " + line.tracking}
+                    </p>
+                    {line.stage === 3 && (
+                      <ReturnPanel
+                        id={order.id}
+                        sku={line.sku}
+                        request={line.request}
+                        refresh={async () => setOrders(await historyForGuest())}
+                      />
+                    )}
+                  </div>
                 ))
               ) : (
                 <p>Confirmed</p>

@@ -1,3 +1,4 @@
+import { ReturnPanel } from "./returns";
 import { useEffect, useState } from "react";
 import { sellerOrders, advanceShipment } from "./orders";
 import { deliveryStages } from "./catalog";
@@ -126,8 +127,19 @@ function Fulfillment() {
             {new Date(order.date).toLocaleDateString("en-IN")} ·{" "}
             {order.stage < 0 ? "Cancelled" : deliveryStages[order.stage]}
           </p>
-          {order.items.map((item) => (
-            <div key={item}>{item}</div>
+          {order.items.map((item, index) => (
+            <div key={item}>
+              {item}
+              {order.lines[index].request && (
+                <ReturnPanel
+                  seller
+                  id={order.id}
+                  sku={order.lines[index].sku}
+                  request={order.lines[index].request}
+                  refresh={reload}
+                />
+              )}
+            </div>
           ))}
           {order.address.length > 0 && (
             <address>{order.address.join(", ")}</address>
