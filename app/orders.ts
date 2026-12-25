@@ -1,4 +1,5 @@
 "use server";
+import { deliveryOptions } from "./delivery";
 import { after } from "next/server";
 import { randomInt, randomBytes, createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -152,6 +153,7 @@ async function owner() {
   return guest && /^[a-f0-9-]{36}$/.test(guest) ? guest : undefined;
 }
 export type Receipt = {
+  delivery?: ReturnType<typeof deliveryOptions>[number];
   coupon?: string;
   discount?: number;
   cancelledAt?: string;
@@ -268,6 +270,13 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
       receipt.discount = deal.discount;
       receipt.total -= deal.discount;
     }
+    const delivery = deliveryOptions(address[5], receipt.total).find(
+      (option) => option.method === data.get("delivery"),
+    );
+    if (!delivery || String(delivery.fee) !== data.get("deliveryFee"))
+      return "Review the delivery method and fee before placing this order.";
+    receipt.delivery = delivery;
+    receipt.total += delivery.fee;
     for (const [sku, offer] of selected) {
       const updated = db()
         .prepare(

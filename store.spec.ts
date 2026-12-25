@@ -33,7 +33,20 @@ test("guest shopping", async ({ page, browser }) => {
   })) {
     await page.locator('input[name="' + name + '"]').fill(value);
   }
+  const pin = page.locator('input[name="PIN"]');
+  await pin.fill("000000");
+  await expect(page.getByText("Place demo order")).toBeDisabled();
+  await pin.fill("912345");
+  await expect(page.getByText("6-9 days")).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(1);
+  await pin.fill("123456");
+  await page.getByRole("radio", { name: /Express/ }).check();
+  const total = await page.getByRole("heading", { name: /Total/ }).innerText();
   await page.getByText("Place demo order").click();
+  await expect(page.getByText(/Express delivery.*129/)).toBeVisible();
+  await expect(
+    page.getByText(total.replace("Total ", ""), { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(/Demo order #/).first()).toBeVisible();
   await page.reload();
   await page.getByLabel("Account").click();

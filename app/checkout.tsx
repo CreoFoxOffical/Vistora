@@ -1,3 +1,4 @@
+import { deliveryOptions } from "./delivery";
 import { ReviewForm } from "./reviews";
 import { deliveryStages } from "./catalog";
 import { ReturnPanel } from "./returns";
@@ -19,6 +20,8 @@ export function Checkout({
   bag: Bag;
   finish: () => void;
 }) {
+  const [pin, setPin] = useState("");
+  const [method, setMethod] = useState("Standard");
   const [saving, setSaving] = useState(0);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selected, setSelected] = useState("");
@@ -38,6 +41,9 @@ export function Checkout({
     (sum, p, i) => sum + p.price * (bag[i] || 0),
     0,
   );
+  const options = deliveryOptions(pin, total - saving);
+  const selectedRate =
+    options.find((rate) => rate.method === method) ?? options[0];
   return (
     <form
       className="checkout"
@@ -71,7 +77,14 @@ export function Checkout({
             <select
               className="block w-full p-2 border rounded"
               value={selected}
-              onChange={(e) => setSelected(e.target.value)}
+              onChange={(e) => {
+                setSelected(e.target.value);
+                setPin(
+                  addresses.find((a) => a.id === e.target.value)?.fields[5] ??
+                    "",
+                );
+                setMethod("Standard");
+              }}
             >
               <option value="">Enter another address</option>
               {addresses.map((item) => (
@@ -88,6 +101,8 @@ export function Checkout({
                 await removeAddress(selected);
                 setAddresses(await addressBook());
                 setSelected("");
+                setPin("");
+                setMethod("Standard");
               }}
             >
               Remove saved address
@@ -104,7 +119,15 @@ export function Checkout({
               <input
                 required
                 name={field}
-                defaultValue={address?.fields[index] ?? ""}
+                {...(field === "PIN"
+                  ? {
+                      value: pin,
+                      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                        setPin(e.target.value);
+                        setMethod("Standard");
+                      },
+                    }
+                  : { defaultValue: address?.fields[index] ?? "" })}
                 inputMode={digits ? "numeric" : "text"}
                 pattern={
                   digits
@@ -113,7 +136,7 @@ export function Checkout({
                       : "[0-9]{6}"
                     : ".*\\S.*"
                 }
-                maxLength={160}
+                maxLength={field === "PIN" ? 6 : 160}
               />
             </label>
           );
@@ -139,11 +162,47 @@ export function Checkout({
             </div>
           ),
       )}
-      <div>Standard delivery · Free</div>
       <CouponBox bag={bag} setSaving={setSaving} pending={pending} />
-      <h3>Total {money(total - saving)}</h3>
+      <fieldset className="space-y-3 border-b pb-4">
+        <legend className="font-semibold mb-2">Delivery options</legend>
+        {!options.length && (
+          <p>
+            Enter a six-digit PIN starting with 1�9 for a delivery estimate.
+          </p>
+        )}
+        {options.map((rate) => (
+          <label key={rate.method} className="flex items-center gap-3">
+            <input
+              style={{ width: "auto" }}
+              type="radio"
+              name="delivery"
+              value={rate.method}
+              checked={selectedRate?.method === rate.method}
+              onChange={() => setMethod(rate.method)}
+            />
+            <div className="flex-1">
+              {rate.method}
+              <p>{rate.estimate}</p>
+            </div>
+            <b>{rate.fee ? money(rate.fee) : "Free"}</b>
+          </label>
+        ))}
+        <input
+          type="hidden"
+          name="deliveryFee"
+          value={selectedRate?.fee ?? ""}
+        />
+        <p>
+          Free standard delivery on orders of {money(999)} or more after
+          discounts.
+        </p>
+      </fieldset>
+      <div className="flex justify-between">
+        Delivery <b>{selectedRate ? money(selectedRate.fee) : "Enter PIN"}</b>
+      </div>
+      <h3>Total {money(total - saving + (selectedRate?.fee ?? 0))}</h3>
       {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={pending}>
+      <button className="primary" disabled={pending || !selectedRate}>
         {pending ? "Submitting…" : "Place demo order"}
       </button>
     </form>
@@ -177,6 +236,12 @@ export function History({ refresh }: { refresh: () => Promise<void> }) {
           {order.discount && (
             <p>
               Coupon {order.coupon} saved {money(order.discount)}
+            </p>
+          )}
+          {order.delivery && (
+            <p>
+              {order.delivery.method} delivery � {money(order.delivery.fee)} �
+              Estimated {order.delivery.estimate} from order date
             </p>
           )}
           <b>{money(order.total)}</b>
