@@ -6,6 +6,7 @@
     "bcryptjs": "^3.0.3",
     "lucide-react": "^1.96.0",
     "next": "^16.5.3",
+    "nodemailer": "^11.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sharp": "^0.35.6",
@@ -19,6 +20,7 @@
   },
   "name": "vistora",
   "devDependencies": {
-    "@playwright/test": "^1.66.1"
+    "@playwright/test": "^1.66.1",
+    "@types/nodemailer": "^8.0.2"
   }
 }

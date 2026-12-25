@@ -1,3 +1,19 @@
+import { readFileSync, unlinkSync } from "node:fs";
+import type { Page } from "@playwright/test";
+
+async function verify(page: Page) {
+  await page.getByText("Verify email", { exact: true }).click();
+  await expect(page.getByLabel("Verification code")).toBeVisible();
+  const file = ".data/mail-" + process.env.VISTORA_RUN + ".json";
+  const code = JSON.parse(readFileSync(file, "utf8")).text.match(/[0-9]{6}/)[0];
+  unlinkSync(file);
+  await page.getByLabel("Verification code").fill("000000");
+  await page.getByText("Confirm code").click();
+  await expect(page.getByText(/Invalid or expired code/)).toBeVisible();
+  await page.getByLabel("Verification code").fill(code);
+  await page.getByText("Confirm code").click();
+  await expect(page.getByText("Email verified")).toBeVisible();
+}
 import { execFileSync } from "node:child_process";
 import { test, expect } from "@playwright/test";
 test.use({ channel: "msedge" });
@@ -122,6 +138,9 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByLabel("Email", { exact: true }).fill("seller@example.com");
   await page.getByLabel("Password", { exact: true }).fill("sample-password");
   await page.getByText("Register", { exact: true }).click();
+  await expect(page.getByText("Verify email", { exact: true })).toBeVisible();
+  await expect(page.getByText("Seller center")).toHaveCount(0);
+  await verify(page);
   await page.getByText("Seller center").click();
   const item = page.locator("form").filter({ hasText: "Smart Watch" });
   await item.locator('[name="price"]').fill("2121");
@@ -265,6 +284,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     .fill("example-review-password");
   await admin.getByText("Register", { exact: true }).click();
   await expect(admin.getByText(reviewer)).toBeVisible();
+  await verify(admin);
   await admin.goto("/admin");
   await admin.getByText("Open queue").click();
   await expect(admin.getByText(/Access denied/)).toBeVisible();

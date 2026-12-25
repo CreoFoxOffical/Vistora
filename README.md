@@ -4,9 +4,9 @@ Run npm ci and npm run dev with Node 24. The storefront uses SQLite in .data/sto
 
 ## Listing review
 
-Set VISTORA_SELLERS in .env.local to a comma-separated list of seller email addresses and restart the server. Email ownership verification is pending.
+Set VISTORA_SELLERS in .env.local to a comma-separated list of seller email addresses and restart the server. Sellers must verify their email before opening Seller center.
 
-Register a separate reviewer account through Account. Confirm the account belongs to the intended reviewer before granting access. From the project directory on the server that hosts the SQLite database, run:
+Register a separate reviewer account through Account and verify its email. Confirm the account belongs to the intended reviewer before granting access. From the project directory on the server that hosts the SQLite database, run:
 
     node reviewer.mjs grant reviewer@example.com
 
@@ -23,3 +23,12 @@ Both commands expire all sessions for the selected account.
 ## Browser tests
 
 Run npm run build followed by npx playwright test with Microsoft Edge installed. Playwright starts a local server with a test database and test-only access settings.
+
+
+## Email delivery
+
+Set SMTP_HOST, SMTP_USER, SMTP_PASSWORD and SMTP_FROM in .env.local. Use a sender authorized by the provider. Restart the server. Delivery uses SMTP over TLS on port 465. Keep credentials out of source control.
+
+Sign in, open Account and select Verify email. Enter the six-digit code in the same browser session within ten minutes. Each code allows five attempts. Requests are limited to one per minute per account. Verification signs out other sessions for that account.
+
+Customer shopping works without email delivery. Seller and reviewer tools require a verified account. Playwright uses an isolated local test inbox. Never enable VISTORA_TEST on a deployed server.

@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { sendCode, confirmCode, verifiedCustomer } from "./orders";
 import { useState } from "react";
 import { authenticate, signOut } from "./orders";
 export function Account({
@@ -14,6 +16,7 @@ export function Account({
     return (
       <>
         <p>{email}</p>
+        <Verification key={email} changed={changed} />
         <button
           onClick={async () => {
             await signOut();
@@ -85,5 +88,72 @@ export function Account({
         {register ? "Already registered? Sign in" : "Create account"}
       </button>
     </form>
+  );
+}
+
+function Verification({ changed }: { changed: () => Promise<void> }) {
+  const [status, setStatus] = useState("loading");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    verifiedCustomer()
+      .then((email) => setStatus(email ? "verified" : "new"))
+      .catch(() => setMessage("Could not check email status."));
+  }, []);
+  if (status === "verified") return <p>Email verified</p>;
+  async function submit(code?: string) {
+    setBusy(true);
+    try {
+      if (code === undefined) {
+        const error = await sendCode();
+        setMessage(
+          error ||
+            "Check your inbox for a six-digit code. It expires in 10 minutes.",
+        );
+        if (!error) setStatus("sent");
+      } else if (await confirmCode(code)) {
+        setStatus("verified");
+        await changed();
+      } else
+        setMessage(
+          "Invalid or expired code. Check your inbox or request a new code.",
+        );
+    } catch {
+      setMessage("Verification unavailable. Please retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-3">
+      {message && <p role="status">{message}</p>}
+      {status === "sent" && (
+        <form
+          className="checkout"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit(String(new FormData(e.currentTarget).get("code")));
+          }}
+        >
+          <label>
+            Verification code
+            <input
+              name="code"
+              required
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+            />
+          </label>
+          <button disabled={busy} className="primary">
+            Confirm code
+          </button>
+        </form>
+      )}
+      <button disabled={busy || status === "loading"} onClick={() => submit()}>
+        {status === "sent" ? "Resend code" : "Verify email"}
+      </button>
+    </div>
   );
 }

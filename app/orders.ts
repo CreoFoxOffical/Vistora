@@ -1,4 +1,7 @@
 "use server";
+import { randomInt } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { createTransport } from "nodemailer";
 import sharp from "sharp";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -32,6 +35,8 @@ function db() {
  CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
  CREATE TABLE IF NOT EXISTS shopping(email TEXT PRIMARY KEY, contents TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS verified(email TEXT PRIMARY KEY,verifiedAt INTEGER);
+ CREATE TABLE IF NOT EXISTS codes(email TEXT PRIMARY KEY,token TEXT,digest TEXT,expires INTEGER,tries INTEGER);
  CREATE TABLE IF NOT EXISTS reviewers(email TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY,listing INTEGER,reviewer TEXT,product TEXT,status TEXT,note TEXT,created TEXT);
  CREATE TABLE IF NOT EXISTS customers(email TEXT PRIMARY KEY,password TEXT NOT NULL);
@@ -366,7 +371,7 @@ function bestOffer(sku: number) {
     .get(sku) as Offer | undefined;
 }
 async function sellerEmail() {
-  const email = await currentCustomer();
+  const email = await verifiedCustomer();
   return email &&
     process.env.VISTORA_SELLERS?.split(",")
       .map((s) => s.trim().toLowerCase())
@@ -705,7 +710,7 @@ export async function mySubmissions() {
 }
 
 async function requireAdmin() {
-  const email = await currentCustomer();
+  const email = await verifiedCustomer();
   if (
     !email ||
     !db().prepare("SELECT 1 FROM reviewers WHERE email=?").get(email)
@@ -804,4 +809,91 @@ export async function reviewLog() {
       status: String(row.status),
       note: String(row.note),
     }));
+}
+
+export async function verifiedCustomer() {
+  const email = await currentCustomer();
+  return email &&
+    db().prepare("SELECT 1 FROM verified WHERE email=?").get(email)
+    ? email
+    : "";
+}
+export async function sendCode() {
+  const email = await currentCustomer();
+  const token = (await cookies()).get("vistoraSession")?.value;
+  if (!email || !token) return "Sign in again.";
+  const test = process.env.VISTORA_TEST === "1";
+  const { SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
+  if (!test && (!SMTP_HOST || !SMTP_USER || !SMTP_PASSWORD || !SMTP_FROM))
+    return "Email delivery has not been configured.";
+  const code = String(randomInt(100000, 1000000));
+  const digest = await hash(code, 10);
+  const now = Date.now();
+  const saved = db()
+    .prepare(
+      "INSERT INTO codes VALUES (?,?,?,?,0) ON CONFLICT(email) DO UPDATE SET token=excluded.token,digest=excluded.digest,expires=excluded.expires,tries=0 WHERE codes.expires<=?",
+    )
+    .run(email, token, digest, now + 600000, now + 540000);
+  if (!saved.changes) return "Wait a minute before requesting another code.";
+  try {
+    const mail = {
+      from: SMTP_FROM || "store@example.com",
+      to: email,
+      subject: "Verify your Vistora email",
+      text:
+        "Your Vistora verification code is " +
+        code +
+        ". It expires in 10 minutes. Enter it only in the browser where you requested it.",
+    };
+    if (test) {
+      const result = await createTransport({ jsonTransport: true }).sendMail(
+        mail,
+      );
+      writeFileSync(
+        ".data/mail-" + process.env.VISTORA_RUN + ".json",
+        result.message,
+      );
+    } else {
+      await createTransport({
+        host: SMTP_HOST,
+        port: 465,
+        secure: true,
+        auth: { user: SMTP_USER, pass: SMTP_PASSWORD },
+        connectionTimeout: 10000,
+      }).sendMail(mail);
+    }
+    return "";
+  } catch {
+    db()
+      .prepare("DELETE FROM codes WHERE email=? AND digest=?")
+      .run(email, digest);
+    return "Unable to send email. Please retry.";
+  }
+}
+export async function confirmCode(code: string) {
+  const email = await currentCustomer();
+  const token = (await cookies()).get("vistoraSession")?.value;
+  if (!email || !token || typeof code !== "string" || !/^\d{6}$/.test(code))
+    return false;
+  const row = db()
+    .prepare(
+      "UPDATE codes SET tries=tries+1 WHERE email=? AND token=? AND expires>? AND tries<5 RETURNING digest",
+    )
+    .get(email, token, Date.now());
+  if (!row || !(await compare(code, String(row.digest)))) return false;
+  return transaction(() => {
+    const result = db()
+      .prepare(
+        "DELETE FROM codes WHERE email=? AND token=? AND digest=? AND expires>? AND EXISTS(SELECT 1 FROM sessions WHERE token=? AND expires>?)",
+      )
+      .run(email, token, row.digest, Date.now(), token, Date.now());
+    if (!result.changes) return false;
+    db()
+      .prepare("INSERT OR IGNORE INTO verified VALUES (?,?)")
+      .run(email, Date.now());
+    db()
+      .prepare("DELETE FROM sessions WHERE email=? AND token<>?")
+      .run(email, token);
+    return true;
+  });
 }
