@@ -520,6 +520,49 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(
     buyer.getByRole("dialog", { name: "Shopping bag" }),
   ).toContainText("Trail Timer");
+  const shopper = await browser.newPage();
+  await shopper.goto("/");
+  await shopper.getByRole("button", { name: "Account", exact: true }).click();
+  await shopper.getByText("Create account").click();
+  await shopper
+    .getByLabel("Email", { exact: true })
+    .fill("question@example.com");
+  await shopper.getByLabel("Password", { exact: true }).fill("sample-password");
+  await shopper.getByText("Register", { exact: true }).click();
+  await verify(shopper);
+  await shopper.getByLabel("Close", { exact: true }).click();
+  await shopper.getByLabel("Search products").fill("Trail Timer");
+  await shopper.locator("article .card").click();
+  await shopper.getByLabel("Ask a question").fill("Can I replace the battery?");
+  await shopper.getByText("Post question").click();
+  await expect(shopper.getByText("Awaiting seller reply")).toBeVisible();
+  const second = await browser.newPage();
+  await second.goto("/");
+  await second.getByRole("button", { name: "Account", exact: true }).click();
+  await second.getByText("Create account").click();
+  await second.getByLabel("Email", { exact: true }).fill("second@example.com");
+  await second.getByLabel("Password", { exact: true }).fill("sample-password");
+  await second.getByText("Register", { exact: true }).click();
+  await verify(second);
+  await second.getByText("Seller center").click();
+  await second.getByText("Questions", { exact: true }).click();
+  await expect(second.getByText("No questions yet.")).toBeVisible();
+  await expect(second.getByText("Publish answer")).toHaveCount(0);
+  await second.close();
+
+  await page.getByText("Questions", { exact: true }).click();
+  await expect(page.getByText("Can I replace the battery?")).toBeVisible();
+  await page
+    .getByLabel("Seller answer")
+    .fill("Yes, the case opens at the back.");
+  await page.getByText("Publish answer").click();
+  await expect(page.getByText("Answer published.")).toBeVisible();
+  await buyer.goto(shopper.url());
+  await expect(
+    buyer.getByText("Yes, the case opens at the back."),
+  ).toBeVisible();
+  await expect(buyer.getByText("question@example.com")).toHaveCount(0);
+  await shopper.close();
   await buyer.close();
 });
 

@@ -1,3 +1,4 @@
+import { Questions } from "./questions";
 import { InventoryPanel } from "./inventory";
 import { ReturnPanel } from "./returns";
 import { useEffect, useState } from "react";
@@ -28,20 +29,27 @@ export function Seller({
   return (
     <>
       <div className="flex flex-wrap gap-4 border-b">
-        {["Listings", "Sales orders", "Reports", "Coupons", "Stock"].map(
-          (label) => (
-            <button
-              key={label}
-              className="pb-2 aria-pressed:border-b-2 aria-pressed:text-blue-700"
-              aria-pressed={tab === label}
-              onClick={() => setTab(label)}
-            >
-              {label}
-            </button>
-          ),
-        )}
+        {[
+          "Listings",
+          "Sales orders",
+          "Reports",
+          "Coupons",
+          "Stock",
+          "Questions",
+        ].map((label) => (
+          <button
+            key={label}
+            className="pb-2 aria-pressed:border-b-2 aria-pressed:text-blue-700"
+            aria-pressed={tab === label}
+            onClick={() => setTab(label)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
-      {tab === "Stock" ? (
+      {tab === "Questions" ? (
+        <Questions />
+      ) : tab === "Stock" ? (
         <InventoryPanel
           products={products}
           refresh={async () => {

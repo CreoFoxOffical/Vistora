@@ -8,7 +8,7 @@ export default defineConfig({
     env: {
       VISTORA_TEST: "1",
       VISTORA_RUN: process.env.VISTORA_RUN ?? "",
-      VISTORA_SELLERS: "seller@example.com",
+      VISTORA_SELLERS: "seller@example.com,second@example.com",
     },
   },
 });

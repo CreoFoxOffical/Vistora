@@ -32,6 +32,8 @@ function db() {
  CREATE TABLE IF NOT EXISTS listings(sku INTEGER PRIMARY KEY,seller TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,description TEXT NOT NULL,image BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS thresholds(seller TEXT,sku INTEGER,level INTEGER NOT NULL,PRIMARY KEY(seller,sku));
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
+ CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY,sku INTEGER,buyer TEXT,body TEXT,answer TEXT,responder TEXT,UNIQUE(sku,buyer,body));
+ CREATE INDEX IF NOT EXISTS questionsByProduct ON questions(sku,id);
  CREATE TABLE IF NOT EXISTS reviews(orderId TEXT,sku INTEGER,rating INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS returns(orderId TEXT,sku INTEGER,reason TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,orderId TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,seen INTEGER DEFAULT 0);
@@ -1391,4 +1393,64 @@ export async function recentViews(
     )
     .all(email)
     .map((row) => Number(row.sku));
+}
+
+export async function listingQuestions(sku?: number) {
+  const seller = sku === undefined ? await sellerEmail() : "";
+  if (sku === undefined && !seller) throw Error("Seller access required");
+  const rows =
+    sku === undefined
+      ? db()
+          .prepare(
+            "SELECT q.* FROM questions q JOIN offers o USING(sku) WHERE o.seller=? ORDER BY answer IS NULL DESC,q.id DESC",
+          )
+          .all(seller)
+      : db()
+          .prepare("SELECT * FROM questions WHERE sku=? ORDER BY id DESC")
+          .all(sku);
+  const catalog = catalogItems();
+  return rows.map((row) => ({
+    id: Number(row.id),
+    product: catalog[Number(row.sku)].name,
+    question: String(row.body),
+    answer: String(row.answer ?? ""),
+  }));
+}
+
+export async function askProduct(sku: number, body: string) {
+  const buyer = await verifiedCustomer();
+  if (!buyer) return "Verify your email in Account before posting.";
+  if (
+    !Number.isSafeInteger(sku) ||
+    sku < 0 ||
+    !catalogItems()[sku] ||
+    typeof body !== "string" ||
+    !body.trim() ||
+    body.length > 400
+  )
+    return "Enter a question of up to 400 characters.";
+  if (
+    db()
+      .prepare("SELECT 1 FROM offers WHERE seller=? AND sku=?")
+      .get(buyer, sku)
+  )
+    return "You already sell this product.";
+  const result = db()
+    .prepare("INSERT OR IGNORE INTO questions(sku,buyer,body) VALUES(?,?,?)")
+    .run(sku, buyer, body.trim());
+  return result.changes ? "" : "You already asked this question.";
+}
+
+export async function answerProduct(id: number, body: string) {
+  const seller = await sellerEmail();
+  if (!seller || typeof body !== "string" || !body.trim() || body.length > 800)
+    return "Check your seller access and answer.";
+  const result = db()
+    .prepare(
+      "UPDATE questions SET answer=?,responder=? WHERE id=? AND answer IS NULL AND buyer<>? AND sku IN (SELECT sku FROM offers WHERE seller=?)",
+    )
+    .run(body.trim(), seller, id, seller, seller);
+  return result.changes
+    ? ""
+    : "This question has been answered or is unavailable.";
 }

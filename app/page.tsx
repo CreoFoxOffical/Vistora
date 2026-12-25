@@ -25,6 +25,7 @@ import { products as initialProducts, money, type Bag } from "./catalog";
 import { Account } from "./account";
 import { editShopping, type Edit, type Shopping } from "./catalog";
 import { shoppingSession, updateShopping } from "./orders";
+import { Questions } from "./questions";
 import { ProductReviews } from "./reviews";
 import { ProductFilters, emptyFilters, matchesFilters } from "./filters";
 import { Comparison } from "./comparison";
@@ -700,6 +701,11 @@ export default function Store() {
                 </button>
                 {favorite(active)}
               </div>
+              <Questions
+                key={"questions" + active}
+                sku={active}
+                signedIn={!!email}
+              />
               <ProductReviews key={active} sku={active} />
             </>
           )}
