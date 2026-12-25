@@ -236,6 +236,18 @@ test("account bag survives sign out", async ({ page }) => {
   await expect(page.locator('input[name="Street"]')).toHaveValue("Demo street");
   await expect(page.locator('input[name="Name"]')).toHaveValue("Guest");
   await expect(page.locator('input[name="Phone"]')).toHaveValue("9876543210");
+  await page.getByText("Set as default").click();
+  await expect(
+    page.getByText("Default address", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await page.getByLabel("Shopping bag", { exact: true }).click();
+  await page.getByText("Checkout", { exact: true }).click();
+  await expect(page.locator('input[name="Street"]')).toHaveValue("Demo street");
+  await expect(page.locator('input[name="PIN"]')).toHaveValue("123456");
+  await page.getByLabel("Saved addresses").selectOption({ index: 0 });
+  await expect(page.locator('input[name="Name"]')).toHaveValue("Demo Customer");
+  await page.getByLabel("Saved addresses").selectOption({ index: 1 });
   await page.getByText("Remove saved address").click();
   await expect(page.getByLabel("Saved addresses")).toHaveCount(0);
 });

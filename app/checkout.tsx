@@ -8,7 +8,12 @@ import { ReturnPanel } from "./returns";
 import { useState, useEffect } from "react";
 import { money, products as initialProducts, type Bag } from "./catalog";
 import { cancelOrder } from "./orders";
-import { addressBook, removeAddress, type Address } from "./orders";
+import {
+  selectDefaultAddress,
+  addressBook,
+  removeAddress,
+  type Address,
+} from "./orders";
 import { CouponBox, type Deal } from "./coupons";
 import { placeOrder, historyForGuest, type Receipt } from "./orders";
 
@@ -32,6 +37,7 @@ export function Checkout({
   const [saving, setSaving] = useState(initialDeal?.discount ?? 0);
   const [profile, setProfile] = useState({ name: "", phone: "" });
   const [addresses, setAddresses] = useState<Address[]>([]);
+  const [addressBusy, setAddressBusy] = useState(false);
   const [selected, setSelected] = useState("");
   useEffect(() => {
     if (!customer) return;
@@ -43,7 +49,13 @@ export function Checkout({
       .catch(() => setError("Enter your contact details manually."));
     addressBook()
       .then((data) => {
-        if (current) setAddresses(data);
+        if (!current) return;
+        setAddresses(data);
+        const preferred = data.find((item) => item.preferred);
+        if (preferred) {
+          setSelected(preferred.id);
+          setPin(preferred.fields[5]);
+        }
       })
       .catch(() => setError("Enter your address manually."));
     return () => {
@@ -93,6 +105,7 @@ export function Checkout({
             Saved addresses
             <select
               className="block w-full p-2 border rounded"
+              disabled={addressBusy || pending}
               value={selected}
               onChange={(e) => {
                 setSelected(e.target.value);
@@ -106,24 +119,62 @@ export function Checkout({
               <option value="">Enter another address</option>
               {addresses.map((item) => (
                 <option key={item.id} value={item.id}>
+                  {item.preferred ? "Default: " : ""}
                   {item.fields[0]} � {item.fields[2]}, {item.fields[3]}
                 </option>
               ))}
             </select>
           </label>
           {address && (
-            <button
-              type="button"
-              onClick={async () => {
-                await removeAddress(selected);
-                setAddresses(await addressBook());
-                setSelected("");
-                setPin("");
-                setMethod("Standard");
-              }}
-            >
-              Remove saved address
-            </button>
+            <div className="flex flex-wrap gap-4">
+              {address.preferred ? (
+                <b>Default address</b>
+              ) : (
+                <button
+                  type="button"
+                  disabled={addressBusy || pending}
+                  onClick={async () => {
+                    setAddressBusy(true);
+                    try {
+                      await selectDefaultAddress(selected);
+                      setAddresses(await addressBook());
+                      setError("");
+                    } catch {
+                      setError(
+                        "Could not save the default address. Please retry.",
+                      );
+                    } finally {
+                      setAddressBusy(false);
+                    }
+                  }}
+                >
+                  Set as default
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={addressBusy || pending}
+                onClick={async () => {
+                  setAddressBusy(true);
+                  try {
+                    await removeAddress(selected);
+                    setAddresses(await addressBook());
+                    setSelected("");
+                    setPin("");
+                    setMethod("Standard");
+                    setError("");
+                  } catch {
+                    setError(
+                      "Could not confirm removal. Reopen checkout to check.",
+                    );
+                  } finally {
+                    setAddressBusy(false);
+                  }
+                }}
+              >
+                Remove saved address
+              </button>
+            </div>
           )}
         </>
       )}
@@ -232,7 +283,10 @@ export function Checkout({
       </div>
       <h3>Total {money(total - saving + (selectedRate?.fee ?? 0))}</h3>
       {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={pending || !selectedRate}>
+      <button
+        className="primary"
+        disabled={pending || addressBusy || !selectedRate}
+      >
         {pending ? "Submitting…" : "Place demo order"}
       </button>
     </form>

@@ -46,6 +46,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS coupons(code TEXT PRIMARY KEY,seller TEXT,sku INTEGER,percent INTEGER,expires TEXT,enabled INTEGER DEFAULT 1);
  CREATE TABLE IF NOT EXISTS salePrices(orderId TEXT,sku INTEGER,price INTEGER NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS allocations(orderId TEXT,seller TEXT,sku INTEGER,units INTEGER,PRIMARY KEY(orderId,sku));
+ CREATE TABLE IF NOT EXISTS defaultAddress(email TEXT PRIMARY KEY,addressId TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY,email TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(email,details));
  CREATE TABLE IF NOT EXISTS shopping(email TEXT PRIMARY KEY, contents TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS verified(email TEXT PRIMARY KEY,verifiedAt INTEGER);
@@ -406,24 +407,42 @@ export async function updateShopping(
   writeShopping(email, state);
   return state;
 }
-export type Address = { id: string; fields: string[] };
+export type Address = { id: string; fields: string[]; preferred: boolean };
 export async function addressBook(): Promise<Address[]> {
   const email = await currentCustomer();
   if (!email) return [];
   return db()
     .prepare(
-      "SELECT id,details FROM addresses WHERE email=? ORDER BY rowid DESC",
+      "SELECT id,details,coalesce(addressId=id,0) AS preferred FROM addresses a LEFT JOIN defaultAddress USING(email) WHERE email=? ORDER BY preferred DESC,a.rowid DESC",
     )
     .all(email)
     .map((row) => ({
       id: String(row.id),
       fields: JSON.parse(String(row.details)),
+      preferred: Boolean(row.preferred),
     }));
+}
+export async function selectDefaultAddress(id: string) {
+  const email = await currentCustomer();
+  if (
+    !email ||
+    !db()
+      .prepare(
+        "INSERT OR REPLACE INTO defaultAddress SELECT email,id FROM addresses WHERE email=? AND id=?",
+      )
+      .run(email, id).changes
+  )
+    throw Error("Address unavailable");
 }
 export async function removeAddress(id: string) {
   const email = await currentCustomer();
-  if (email)
+  if (!email) throw Error("Session expired");
+  transaction(() => {
+    db()
+      .prepare("DELETE FROM defaultAddress WHERE email=? AND addressId=?")
+      .run(email, id);
     db().prepare("DELETE FROM addresses WHERE email=? AND id=?").run(email, id);
+  });
 }
 
 export async function cancelOrder(id: string) {
