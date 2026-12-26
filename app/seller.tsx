@@ -320,6 +320,12 @@ function Fulfillment({ reference }: { reference: string }) {
               )}
             </div>
           ))}
+          {order.gift && (
+            <div className="rounded-xl bg-amber-50 p-3">
+              <b>Gift order{order.gift.wrap && " · Wrapping requested"}</b>
+              <p className="whitespace-pre-line break-words">{order.gift.note}</p>
+            </div>
+          )}
           {order.address.length > 0 && (
             <address>{order.address.join(", ")}</address>
           )}
@@ -515,6 +521,30 @@ function NewListing({ reload }: { reload: () => Promise<void> }) {
               ))}
             </select>
           </label>
+          <fieldset className="space-y-2 rounded-lg border p-3">
+            <legend>Product details (optional)</legend>
+            <label>
+              Brand
+              <input name="brand" defaultValue={draft?.brand} maxLength={60}/>
+            </label>
+            <label>
+              Product type
+              <input name="kind" defaultValue={draft?.kind} maxLength={60} placeholder="e.g. Audio, Footwear"/>
+            </label>
+            <label>
+              Colour
+              <input name="colour" defaultValue={draft?.colour} maxLength={40}/>
+            </label>
+            <label>
+              Warranty terms
+              <input name="warranty" defaultValue={draft?.warranty} maxLength={120}/>
+            </label>
+            <label>
+              Specifications
+              <textarea className="block w-full border p-2" name="specifications"
+                defaultValue={draft?.specifications} maxLength={800} placeholder="One feature per line"/>
+            </label>
+          </fieldset>
           <label>
             Description
             <textarea

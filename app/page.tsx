@@ -1,7 +1,8 @@
 "use client";
+import { ProductImage, SearchBox, searchCatalog } from "./discovery";
 import { useEffect, useRef, useState } from "react";
 import {
-  Search,
+
   Heart,
   Link2,
   ShoppingBag,
@@ -65,6 +66,7 @@ const slides = [
 ] as const;
 export default function Store() {
   const [slide, setSlide] = useState(0);
+  const [campaigns,setCampaigns] = useState<Awaited<ReturnType<typeof storefront>>["campaigns"]>([]);
   const [section, setSection] = useState("Trending now");
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState(false);
@@ -116,6 +118,7 @@ export default function Store() {
   async function refreshCatalog() {
     const catalog = await storefront();
     setProducts(catalog.items);
+    setCampaigns(catalog.campaigns);
     setZones(catalog.zones);
     setMember(catalog.member);
     setSeller(catalog.seller);
@@ -226,7 +229,8 @@ export default function Store() {
       if (
         !Number.isSafeInteger(sku) ||
         String(sku) !== value ||
-        !products[sku]
+        !products[sku] ||
+        ("restricted" in products[sku] && products[sku].restricted)
       ) {
         open("Product unavailable");
         return;
@@ -271,7 +275,21 @@ export default function Store() {
     clearProductUrl();
     dialog.current?.close();
   }
+  function viewProduct(id: number) {
+    const url = new URL(location.href);
+    url.searchParams.set("product", String(id));
+    window.history.pushState(null, "", url);
+    setCopyMessage("");
+    historyAction("view", id);
+    setActive(id);
+    open("Product details");
+    dialog.current?.scrollTo(0, 0);
+  }
+
+  const [matches, setMatches] = useState<number[]>([]);
   function browse(name: string) {
+    setFacet("");
+    setAttribute("");
     setFilters(emptyFilters);
     if (name === "Recently viewed") setSort("Featured");
     setSection(name);
@@ -299,7 +317,25 @@ export default function Store() {
       </button>
     );
   }
-  const [label, title, subtitle, category, photo] = slides[slide];
+  const live = campaigns.map((campaign) => ({
+    ...campaign,
+    selection: campaign.selection.filter((sku) => {
+      const item = products[sku];
+      return item && !("restricted" in item && item.restricted);
+    }),
+  })).filter((campaign) => campaign.selection.length);
+  const banners = [
+    ...live.map((entry) => ({
+      label: entry.label, title: entry.title, subtitle: entry.body,
+      category: "", photo: entry.selection[0], campaign: entry,
+    })),
+    ...slides.map(([label,title,subtitle,category,photo]) => ({
+      label, title, subtitle, category, photo, campaign: null,
+    })),
+  ];
+  const current = slide < banners.length ? slide : 0;
+  const { label, title, subtitle, category, photo, campaign } = banners[current];
+  const collection = live.find((entry) => section === "Collection " + entry.position);
   const product = products[active];
   const options = product.family
     ? products
@@ -310,7 +346,17 @@ export default function Store() {
             !("restricted" in item && item.restricted),
         )
     : [];
-  const terms = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const [facet, setFacet] = useState("");
+  const [attribute, setAttribute] = useState("");
+  const rank = searchCatalog(query);
+  const suggestions = products
+    .map((item, id) => ({ ...item, id }))
+    .filter((item) => item.id !== active && item.stock > 0 &&
+      !("restricted" in item && item.restricted) &&
+      (!product.family || item.family !== product.family))
+    .sort((a,b) => Number(b.category === product.category) - Number(a.category === product.category)
+      || b.reviews - a.reviews)
+    .slice(0, 3);
   const count = Object.values(bag).reduce((sum, n) => sum + n, 0);
   const results = products
     .map((p, id) => ({ ...p, id }))
@@ -321,32 +367,44 @@ export default function Store() {
         !matchesFilters(p, filters)
       )
         return false;
-      if (query.trim()) {
-        const title = (p.name + " " + p.category).toLowerCase();
-        const details = p.description.toLowerCase();
-        return (
-          terms.length > 0 &&
-          terms.every(
-            (term) =>
-              title.includes(term) ||
-              (term.length >= 3 && details.includes(term)),
-          )
-        );
-      }
+      if (query.trim()) return rank(p) >= 0;
+      if (section === "Similar photos") return matches.includes(p.id);
+      if (collection) return collection.selection.includes(p.id);
       if (section === "Trending now") return p.id < 4;
       if (section === "Recently viewed") return recent.includes(p.id);
       if (section === "Wishlist") return saved.includes(p.id);
       return section === categories[0] || section === p.category;
     });
-  if (terms.length && sort === "Featured") {
-    const score = (name: string) =>
-      terms.filter((term) => name.toLowerCase().includes(term)).length;
-    results.sort((a, b) => score(b.name) - score(a.name));
-  }
+  const families = [...new Set(results.map((p) => p.category))];
+  const choices = [...new Set(results.map((p) => p.option).filter(Boolean))];
+  const filterByCategory = !!query.trim() && families.length > 1;
+  const facets = filterByCategory ? families : choices;
+  const selectedFacet = facets.includes(facet) ? facet : "";
+  const scoped = selectedFacet
+    ? results.filter((p) => (filterByCategory ? p.category : p.option) === selectedFacet)
+    : results;
+  const attributes = [
+    ["kind", "Type"], ["brand", "Brand"], ["colour", "Colour"],
+  ] as const;
+  const refinements = attributes.map(([key, label]) => ({
+    key, label, values: [...new Set(scoped.map((p) => p[key]).filter(Boolean))],
+  })).filter(({values}) => values.length > 1);
+  const shown = attribute && refinements.some(({key,values}) =>
+    values.some((value) => key + "=" + value === attribute))
+    ? scoped.filter((p) => attributes.some(([key]) => key + "=" + p[key] === attribute))
+    : scoped;
+  if (collection && !query.trim() && sort === "Featured")
+    shown.sort((a,b) => collection.selection.indexOf(a.id) - collection.selection.indexOf(b.id));
+  if (query.trim() && sort === "Featured")
+    shown.sort((a,b) => rank(b) - rank(a));
+  if (section === "Similar photos" && !query.trim() && sort === "Featured")
+    shown.sort((a, b) => matches.indexOf(a.id) - matches.indexOf(b.id));
+  if (sort === "Most reviewed") shown.sort((a,b) => b.reviews - a.reviews);
+  if (sort === "Highest price") shown.sort((a,b) => b.price - a.price);
   if (section === "Recently viewed" && !query.trim() && sort === "Featured")
-    results.sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id));
-  if (sort === "Lowest price") results.sort((a, b) => a.price - b.price);
-  if (sort === "Highest rated") results.sort((a, b) => b.rating - a.rating);
+    shown.sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id));
+  if (sort === "Lowest price") shown.sort((a, b) => a.price - b.price);
+  if (sort === "Highest rated") shown.sort((a, b) => b.rating - a.rating);
   return (
     <>
       {syncError && <p role="alert">{syncError}</p>}
@@ -366,28 +424,23 @@ export default function Store() {
             <i />
             Vistora
           </button>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              listing.current?.scrollIntoView();
+          <SearchBox
+            query={query}
+            items={products}
+            imageFor={imageFor}
+            choosePhotos={(ids) => {
+              setMatches(ids);
+              setSort("Featured");
+              browse("Similar photos");
             }}
-          >
-            <Search size={21} />
-            <input
-              aria-label="Search products"
-              placeholder="Search for products, brands and more"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setMenu(false);
-              }}
-            />
-            {query && (
-              <button aria-label="Clear search">
-                <X onClick={() => setQuery("")} />
-              </button>
-            )}
-          </form>
+            setQuery={(value) => {
+              setMenu(false);
+              setFacet("");
+              setAttribute("");
+              setQuery(value);
+            }}
+            submit={() => requestAnimationFrame(() => listing.current?.scrollIntoView())}
+          />
           <button
             disabled={!ready}
             aria-label="Account"
@@ -443,23 +496,26 @@ export default function Store() {
             </section>
           ))}
         {!query.trim() && section === "Trending now" && (
-          <section className={"hero slide" + slide}>
+          <section className={campaign ? "hero slide1 curated" : "hero slide" + ((current - live.length + slides.length) % slides.length)}>
             <img
-              src={photo === 4 ? "/hero.webp" : "/" + photo + ".webp"}
+              src={campaign ? imageFor(photo) : photo === 4 ? "/hero.webp" : "/" + photo + ".webp"}
               alt={products[photo].name}
             />
             <small>{label}</small>
             <h1>{title}</h1>
             <p>{subtitle}</p>
-            <button className="primary" onClick={() => browse(category)}>
+            <button className="primary" onClick={() => {
+                if (campaign) setSort("Featured");
+                browse(campaign ? "Collection " + campaign.position : category);
+              }}>
               Explore collection <ArrowRight size={18} />
             </button>
             <div className="dots">
-              {slides.map(([name], i) => (
+              {banners.map(({label:name}, i) => (
                 <button
                   aria-label={name}
-                  aria-current={i === slide}
-                  key={name}
+                  aria-current={i === current}
+                  key={i}
                   onClick={() => setSlide(i)}
                 />
               ))}
@@ -470,7 +526,7 @@ export default function Store() {
                   key={d}
                   aria-label={d === 1 ? "Next slide" : "Previous slide"}
                   onClick={() =>
-                    setSlide((slide + d + slides.length) % slides.length)
+                    setSlide((current + d + banners.length) % banners.length)
                   }
                 >
                   {d === 1 ? <ArrowRight size={18} /> : <ArrowLeft size={18} />}
@@ -481,7 +537,7 @@ export default function Store() {
         )}
         <section ref={listing}>
           <div className="heading">
-            <h2>{query.trim() ? "Search results" : section}</h2>
+            <h2>{query.trim() ? "Search results" : collection?.title ?? section}</h2>
             {section === "Trending now" && !query.trim() ? (
               <button onClick={() => browse(categories[0])}>
                 View all <ArrowRight size={17} />
@@ -492,9 +548,11 @@ export default function Store() {
                 value={sort}
                 onChange={(e) => setSort(e.target.value)}
               >
-                {["Featured", "Lowest price", "Highest rated"].map((s) => (
+                {["Featured", "Lowest price", "Highest price", "Highest rated", "Most reviewed"].map((s) => (
                   <option key={s}>
-                    {s === "Featured" &&
+                    {s === "Featured" && section === "Similar photos" && !query.trim()
+                      ? "Closest match"
+                      : s === "Featured" &&
                     section === "Recently viewed" &&
                     !query.trim()
                       ? "Most recent"
@@ -508,10 +566,44 @@ export default function Store() {
             <ProductFilters
               filters={filters}
               update={setFilters}
-              count={results.length}
+              count={shown.length}
             />
           )}
-          {query.trim() && email && (
+          {section === "Similar photos" && !query.trim() && (
+            <p className="mb-3 text-sm text-slate-600">
+              Ranked by colour and shape. Your photo stays on this device.
+            </p>
+          )}
+          {facets.length > 1 && (query.trim() || categories.includes(section)) && (
+            <div className="mb-4 flex flex-wrap gap-2" role="group"
+              aria-label={filterByCategory ? "Filter by category" : "Filter by option"}>
+              {["", ...facets].map((value) => (
+                <button key={value}
+                  className="rounded-full border px-3 py-1.5 text-sm aria-pressed:bg-blue-50 aria-pressed:border-blue-600"
+                  aria-pressed={selectedFacet === value}
+                  onClick={() => {setFacet(value);setAttribute("");}}>
+                  {value || (filterByCategory ? "Any category" : "All options")}
+                </button>
+              ))}
+            </div>
+          )}
+          {(query.trim() || categories.includes(section)) && refinements.length > 0 && (
+            <div className="mb-4 flex flex-wrap gap-2">
+              {refinements.map(({key, label, values}) => (
+                <label className="rounded-lg border border-slate-200 px-3 py-2 text-sm" key={key}>
+                  <select aria-label={"Filter by " + label.toLowerCase()}
+                    value={attribute.startsWith(key + "=") ? attribute : ""}
+                    onChange={(e) => setAttribute(e.target.value)}>
+                    <option value="">All {label.toLowerCase()}s</option>
+                    {values.map((value) => (
+                      <option key={value} value={key + "=" + value}>{value}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          )}
+          {query.trim() && email && !selectedFacet && !attribute && (
             <SaveSearch
               key={JSON.stringify([query, filters, sort, email])}
               criteria={{ query, filters, sort }}
@@ -530,7 +622,7 @@ export default function Store() {
               )}
             </>
           )}
-          {!results.length && (
+          {!shown.length && (
             <p>
               {Object.values(filters).some(Boolean)
                 ? "No products match these filters."
@@ -542,21 +634,13 @@ export default function Store() {
             </p>
           )}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
-            {results.map((p) => (
+            {shown.map((p) => (
               <article key={p.id}>
                 {favorite(p.id)}
                 <button
                   className="card"
                   disabled={!ready}
-                  onClick={() => {
-                    const url = new URL(location.href);
-                    url.searchParams.set("product", String(p.id));
-                    window.history.pushState(null, "", url);
-                    setCopyMessage("");
-                    historyAction("view", p.id);
-                    setActive(p.id);
-                    open("Product details");
-                  }}
+                  onClick={() => viewProduct(p.id)}
                 >
                   <img alt="" src={imageFor(p.id)} />
                   {p.name}
@@ -836,7 +920,7 @@ export default function Store() {
           )}
           {panel === "Product details" && (
             <>
-              <img src={imageFor(active)} alt={product.name} />
+              <ProductImage key={active} src={imageFor(active)} name={product.name} />
               <h3>
                 {product.name} · {money(product.price)}
               </h3>
@@ -904,6 +988,21 @@ export default function Store() {
                 </label>
               )}
               <p>{product.description}</p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1 break-words text-sm">
+                {[
+                  ["Brand", product.brand],
+                  ["Category", product.category],
+                  ["Type", product.kind],
+                  ["Colour", product.colour],
+                  ["Warranty", product.warranty],
+                  ["Specifications", product.specifications],
+                ].filter(([, value]) => value).map(([key, value]) => (
+                  <div key={key} className="contents">
+                    <dt className="text-slate-500">{key}</dt>
+                    <dd className="whitespace-pre-line">{value}</dd>
+                  </div>
+                ))}
+              </dl>
               <p>{product.stock} available</p>
               {"returnDays" in product && (
                 <p>
@@ -943,6 +1042,21 @@ export default function Store() {
                 signedIn={!!email}
               />
               <ProductReviews key={active} sku={active} />
+              {suggestions.length > 0 && (
+                <section className="mt-6 border-t pt-4">
+                  <h3>You may also like</h3>
+                  {suggestions.map((item) => (
+                    <button className="w-full py-2 text-left" key={item.id}
+                      onClick={() => viewProduct(item.id)}>
+                      <img width={60} src={imageFor(item.id)} alt="" />
+                      <div className="min-w-0 break-words">
+                        {item.name}
+                        <strong className="block">{money(item.price)}</strong>
+                      </div>
+                    </button>
+                  ))}
+                </section>
+              )}
             </>
           )}
           {panel === "Shopping bag" &&

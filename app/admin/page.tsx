@@ -114,6 +114,8 @@ export default function ReviewQueue() {
                   {item.category} · {money(item.price)} · Stock {item.stock}
                 </p>
                 <p>{item.description}</p>
+                <p>{[item.brand, item.kind, item.colour, item.warranty].filter(Boolean).join(" · ")}</p>
+                <p className="whitespace-pre-line">{item.specifications}</p>
                 <p>Seller {item.seller}</p>
                 <button
                   disabled={busy}

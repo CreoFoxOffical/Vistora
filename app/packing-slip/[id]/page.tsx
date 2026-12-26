@@ -55,6 +55,12 @@ export default async function PackingSlip({
           ))}
         </ul>
       </section>
+      {order.gift && (
+        <section className="break-inside-avoid rounded-lg border p-4">
+          <h2>Gift order{order.gift.wrap && " · Wrapping requested"}</h2>
+          <p className="whitespace-pre-line break-words">{order.gift.note}</p>
+        </section>
+      )}
       <p>Demo shipment. Check quantities before packing.</p>
     </main>
   );

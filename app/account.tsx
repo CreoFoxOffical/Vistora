@@ -1,8 +1,49 @@
 import { customerProfile, saveProfile } from "./orders";
+import { accountSessions } from "./orders";
 import { useEffect } from "react";
 import { sendCode, confirmCode, verifiedCustomer } from "./orders";
 import { useState } from "react";
 import { requestReset, resetPassword, authenticate, signOut } from "./orders";
+function Sessions() {
+  const [sessions, setSessions] = useState<Awaited<ReturnType<typeof accountSessions>>>([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  async function load(revoke: boolean) {
+    setBusy(true);
+    setNotice("");
+    try {
+      const rows = await accountSessions(revoke);
+      setSessions(rows);
+      if (revoke) setNotice("Other sessions signed out.");
+    } catch {
+      setNotice("Could not check sessions. Sign in again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="my-4 rounded-xl border p-3" onToggle={(e) => {
+      if (e.currentTarget.open) void load(false);
+    }}>
+      <summary className="cursor-pointer font-semibold">Active sessions</summary>
+      <ul className="my-2 space-y-2">
+        {sessions.map((session, i) => (
+          <li key={i} className="text-sm">
+            <b>{session.current ? "This browser" : "Other session " + i}</b>
+            <p>Expires {new Date(session.expires).toLocaleString("en-IN")}</p>
+          </li>
+        ))}
+      </ul>
+      {sessions.length > 1 && (
+        <button className="text-blue-700" disabled={busy} onClick={() => load(true)}>
+          Sign out other sessions
+        </button>
+      )}
+      {notice && <p role="status">{notice}</p>}
+    </details>
+  );
+}
+
 export function Account({
   email,
   changed,
@@ -29,6 +70,7 @@ export function Account({
         <p>{email}</p>
         <Profile key={"profile:" + email} />
         <Verification key={email} changed={changed} />
+        <Sessions key={"sessions:" + email} />
         <button
           onClick={async () => {
             await signOut();

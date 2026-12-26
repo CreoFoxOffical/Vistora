@@ -111,6 +111,25 @@ export function SalesReport() {
               </>
             )}
           </dl>
+          {report.monthly.length > 0 && (
+            <section className="space-y-3 rounded-xl border p-4">
+              <h3>Monthly net sales</h3>
+              <p className="text-xs">By order month in India, within the selected period</p>
+              {report.monthly.map((period) => (
+                <div key={period.month}>
+                  <div className="flex justify-between gap-2 text-sm">
+                    <time dateTime={period.month}>{period.month}</time>
+                    <span>{period.orders} orders</span>
+                    <b>{money(period.net)}</b>
+                  </div>
+                  <div className="mt-1 h-2 rounded-full bg-slate-100">
+                    <div className="h-full rounded-full bg-blue-600"
+                      style={{ width: (100 * period.net / Math.max(1, report.net)) + "%" }} />
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
           {report.lines.length ? (
             <table className="w-full text-right text-sm">
               <caption className="text-left font-bold py-3">

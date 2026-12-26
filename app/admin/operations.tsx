@@ -4,6 +4,10 @@ import { useState } from "react";
 import { operations, manageStore } from "../orders";
 import { money, deliveryStages } from "../catalog";
 
+function localDate(value?: string) {
+  return value ? new Date(Date.parse(value) + 19800000).toISOString().slice(0,16) : "";
+}
+
 export function Operations() {
   const [data, setData] = useState<Awaited<ReturnType<typeof operations>>>();
   const [busy, setBusy] = useState(false);
@@ -137,6 +141,12 @@ export function Operations() {
                   {Object.entries({
                     "Demo merchandise value": money(data.gmv),
                     Orders: data.orders,
+                    "Cancellation rate": ((100 * data.cancelled) / Math.max(data.orders,1)).toFixed(1) + "%",
+                    "Orders with received returns": ((100 * data.returnedOrders) /
+                      Math.max(data.orders - data.cancelled,1)).toFixed(1) + "%",
+                    "Signed-in customers": data.activeCustomers,
+                    "Repeat buyer share": ((100 * data.repeat) / Math.max(1,data.buyers)).toFixed(1) + "%",
+                    "Seller fees after returns": money(data.ledger.reduce((sum,row) => sum + row.fee,0)),
                     "Average order": money(
                       Math.round(
                         data.gmv / Math.max(1, data.orders - data.cancelled),
@@ -156,6 +166,14 @@ export function Operations() {
                     </div>
                   ))}
                 </dl>
+                <h3>Net sales by category</h3>
+                {data.categories.map((line) => (
+                  <p key={line.category} className="flex justify-between">
+                    {line.category} <b>{money(line.net)}</b>
+                  </p>
+                ))}
+                <p className="text-sm">Category sales exclude shipping, cancellations and received returns.
+                  Accounts with an unexpired session count as signed in.</p>
               </>
             )}
             {tab === "Commissions" && (
@@ -534,6 +552,43 @@ export function Operations() {
                   </section>
                 ))}
               </>
+            )}
+            {tab === "Content" && (
+              <section>
+                <h3>Homepage campaigns</h3>
+                <p>Set times in India. Leave either date blank for an open start or end.
+                  Shoppers see published campaigns on their next visit or refresh.</p>
+                {[1,2,3].map((position) => {
+                  const row = data.campaigns.find((c) => c.position === position);
+                  return (
+                    <details key={position} className="border rounded-xl p-3 my-3">
+                      <summary className="cursor-pointer font-semibold">
+                        Banner {position} · {row?.title ?? "Empty"}
+                      </summary>
+                      {controls("campaign", {position}, ["Save banner"], <>
+                        <label>Collection label<input name="label" required maxLength={32} defaultValue={row?.label}/></label>
+                        <label>Banner title<input name="title" required maxLength={55} defaultValue={row?.title}/></label>
+                        <label>Banner text<input name="body" required maxLength={100} defaultValue={row?.body}/></label>
+                        <label>Starts in IST<input name="starts" type="datetime-local" defaultValue={localDate(row?.starts)}/></label>
+                        <label>Ends in IST<input name="ends" type="datetime-local" defaultValue={localDate(row?.ends)}/></label>
+                        {[0,1,2,3].map((i) => (
+                          <label key={i}>
+                            Featured product {i+1}
+                            <select name="featured" required={i===0} defaultValue={row?.selection[i] ?? ""}
+                              className="block w-full rounded-lg border p-2">
+                              <option value="">Select product</option>
+                              {data.products.filter((p) => !p.blocked).map((p) => (
+                                <option value={p.id} key={p.id}>{p.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                        ))}
+                        <label><input type="checkbox" name="enabled" defaultChecked={row?.enabled}/> Publish banner</label>
+                      </>, false)}
+                    </details>
+                  );
+                })}
+              </section>
             )}
             {tab === "Content" &&
               [

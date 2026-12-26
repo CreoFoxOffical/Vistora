@@ -37,6 +37,7 @@ export function Checkout({
   bag: Bag;
   finish: () => void;
 }) {
+  const [gift, setGift] = useState(false);
   const [pin, setPin] = useState(initialPin);
   const [method, setMethod] = useState("Standard");
   const [saving, setSaving] = useState(initialDeal?.discount ?? 0);
@@ -285,6 +286,26 @@ export function Checkout({
           discounts.
         </p>
       </fieldset>
+      <fieldset className="space-y-3 border-b pb-4">
+        <label className="flex items-center gap-2">
+          <input style={{ width: "auto" }} type="checkbox" name="gift"
+            value="yes" checked={gift} onChange={(e) => setGift(e.target.checked)} />
+          Send as a gift
+        </label>
+        {gift && (
+          <>
+            <label className="block">
+              Gift message
+              <textarea rows={3} name="giftNote" maxLength={240} className="mt-1 w-full rounded-lg border p-2" />
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" style={{ width: "auto" }} name="giftWrap"/>
+              Request gift wrapping at no extra cost
+            </label>
+            <p className="text-sm">Each seller sees the message and packing request. Wrapping depends on availability.</p>
+          </>
+        )}
+      </fieldset>
       <div className="flex justify-between">
         Delivery <b>{selectedRate ? money(selectedRate.fee) : "Enter PIN"}</b>
       </div>
@@ -425,6 +446,12 @@ export function History({
               {order.delivery.method} delivery � {money(order.delivery.fee)} �
               Estimated {order.delivery.estimate} from order date
             </p>
+          )}
+          {order.gift && (
+            <section className="rounded-lg bg-amber-50 p-3">
+              <b>Gift order{order.gift.wrap && " · Wrapping requested"}</b>
+              <p className="whitespace-pre-line break-words">{order.gift.note}</p>
+            </section>
           )}
           <b>{money(order.total)}</b>
           <OrderSupport id={order.id} />

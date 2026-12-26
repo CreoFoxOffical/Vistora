@@ -38,3 +38,15 @@ Customer shopping works without email delivery. Seller and reviewer tools requir
 ## Password recovery
 
 Open Account > Forgot password and enter the verified email address. Paste the single-use code from the email and choose a new password. Codes expire after 15 minutes. A successful reset signs out all sessions and clears pending verification codes. Recovery uses the SMTP settings above.
+
+## Product discovery and merchandising
+
+Sellers can submit brand, product type, colour, specifications and warranty terms alongside the listing. Reviewers see these details before publication. Buyers can search multiple fields at once, for example `headphones under ₹5,000`. Search suggestions use the current catalog and submitted queries saved in this browser. Clear recent searches from the search menu. Voice input is available in browsers that support speech recognition. Photo matching compares the colours and layout of catalog images locally. For best results use a single product on a plain background.
+
+In **Marketplace operations → Content**, a reviewer can draft three homepage banners. Each opens a collection of up to four products in the selected order. Start and end times are in India Standard Time. Leaving both blank publishes immediately when the publish checkbox is selected. Uncheck the box and save to take a banner down. The storefront reads the schedule on catalog refresh. The standard collections remain available in the carousel.
+
+## Gift orders and account access
+
+At checkout, buyers can add a gift message and request free wrapping. Each seller fulfilling the order can read the message and print it on their packing slip. Shipping labels omit the message. Sellers handle wrapping manually.
+
+Use **Account → Active sessions** to view session expiry times and sign out other browsers. The current session stays signed in.

@@ -129,8 +129,49 @@ test("guest shopping", async ({ page, browser }) => {
   await page.getByLabel("Account").click();
   await page.getByText("My orders").click();
   await expect(page.getByText(/Cancelled on/)).toBeVisible();
+  await page.getByLabel("Close", { exact: true }).click();
+  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByText("Active sessions", { exact: true }).click();
+  await page.getByText("Sign out other sessions").click();
+  await expect(page.getByText("Other sessions signed out.")).toBeVisible();
+  await other.reload();
+  await other.getByLabel("Account", { exact: true }).click();
+  await expect(other.getByText("Create account")).toBeVisible();
+  await page.reload();
+  await page.getByLabel("Account", { exact: true }).click();
+  await expect(page.getByText(email)).toBeVisible();
   await other.close();
 });
+test("guided discovery, price queries and photo zoom", async ({ page }) => {
+  await page.goto("/");
+  const search = page.getByLabel("Search products", { exact: true });
+  await search.fill("show me headphnes under ₹5,000");
+  await expect(page.locator("article .card")).toHaveCount(1);
+  await expect(page.locator("article .card")).toContainText("Headphones");
+  await search.press("ArrowDown");
+  await search.press("Enter");
+  await expect(search).toHaveValue(/Headphones/);
+  await page.locator("article .card").click();
+  await page.getByRole("button", { name: "Zoom product image" }).click();
+  await expect(page.getByRole("button", { name: "Reset image zoom" })).toBeVisible();
+  await page.getByLabel("Close", {exact:true}).click();
+  await page.getByLabel("Clear search").click();
+  await search.click();
+  await expect(page.getByRole("option",{name:/Headphones/})).toBeVisible();
+  await page.getByText("Clear recent searches").click();
+  await search.fill("under 5000");
+  await page.getByLabel("Sort products").selectOption("Highest price");
+  await expect(page.locator("article .card").first()).toContainText("Headphones");
+  await page.getByLabel("Filter by type").selectOption({label:"Lighting"});
+  await expect(page.locator("article .card")).toHaveCount(1);
+  await expect(page.locator("article .card")).toContainText("Ceramic Table Lamp");
+  await page.getByLabel("Choose search photo").setInputFiles("public/0.webp");
+  await expect(page.getByRole("heading", { name: "Similar photos" })).toBeVisible();
+  await expect(page.locator("article .card").first().locator("img")).toHaveAttribute("src","/0.webp");
+  await search.fill("shoes");
+  await expect(page.locator("article .card")).toContainText(/Sneakers/);
+});
+
 test("desktop discovery and wishlist", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Search products").fill("bedside ceramic");
@@ -425,6 +466,9 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     await buyer.locator('input[name="' + name + '"]').fill(value);
   }
 
+  await buyer.getByLabel("Send as a gift").check();
+  await buyer.getByLabel("Gift message").fill("Happy birthday, Mira!");
+  await buyer.getByLabel("Request gift wrapping").check();
   await buyer.getByText("Place demo order").click();
   await expect(buyer.getByText(/Demo order #/).first()).toBeVisible();
 
@@ -452,11 +496,14 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(slip.getByText(/Smart Watch/)).toBeVisible();
   await expect(slip.locator("address")).toContainText("Demo street");
   await expect(slip.locator("address")).toContainText("123456");
+  await expect(slip.getByText("Happy birthday, Mira!")).toBeVisible();
+  await expect(slip.getByText(/Wrapping requested/)).toBeVisible();
   const labelPopup = page.waitForEvent("popup");
   await page.getByText("View shipping label").click();
   const labelPage = await labelPopup;
   await expect(labelPage.locator("address")).toContainText("Demo street");
   await expect(labelPage.locator("address")).toContainText("123456");
+  await expect(labelPage.locator("main")).not.toContainText("Happy birthday, Mira!");
   await expect(labelPage.locator("main")).not.toContainText("Smart Watch");
   await labelPage.emulateMedia({ media: "print" });
   await expect(labelPage.getByText("Print or save PDF")).toBeHidden();
@@ -781,6 +828,10 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByText("Add product", { exact: true }).click();
   const form = page.locator("details form");
   await form.getByLabel("Product name").fill("Trail Timer");
+  await form.getByLabel("Brand", {exact:true}).fill("HillPeak");
+  await form.getByLabel("Product type").fill("Timers");
+  await form.getByLabel("Specifications").fill("Water resistant");
+  await form.getByLabel("Warranty terms").fill("One year from purchase");
   await form.getByLabel("Description").fill("An easy to read sports timer");
   await form.getByLabel("Product photo").setInputFiles("public/0.webp");
   await form.getByLabel("Unit price").fill("1530");
@@ -871,6 +922,16 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     admin.getByText(/Pickup was completed successfully/),
   ).toBeVisible();
   await admin.getByRole("button", { name: "Content", exact: true }).click();
+  await admin.getByText(/Banner 1 .* Empty/).click();
+  const campaign = admin.locator("form").filter({has: admin.locator('input[name="position"]')}).first();
+  await campaign.getByLabel("Collection label").fill("Weekend edit");
+  await campaign.getByLabel("Banner title").fill("Everyday essentials");
+  await campaign.getByLabel("Banner text").fill("A selection for your weekend");
+  await campaign.getByLabel("Featured product 1").selectOption("0");
+  await campaign.getByLabel("Featured product 2").selectOption("1");
+  await campaign.getByLabel("Publish banner").check();
+  await campaign.getByText("Save banner").click();
+  await expect(admin.getByText("Changes saved.")).toBeVisible();
   const banner = admin
     .locator("form")
     .filter({ has: admin.locator('input[value="announcement"]') });
@@ -910,6 +971,9 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   const home = await browser.newPage();
   await home.goto("/");
   await expect(home.getByText("Weekend delivery slots are open")).toBeVisible();
+  await expect(home.locator("h1")).toHaveText("Everyday essentials");
+  await home.getByRole("button", {name:"Explore collection"}).click();
+  await expect(home.locator("article .card")).toHaveCount(2);
   await home.locator("article .card").first().click();
   await home.getByLabel("Delivery PIN code", { exact: true }).fill("811111");
   await expect(home.getByText(/Delivery unavailable/)).toBeVisible();
@@ -1028,6 +1092,8 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByText("Create coupon").click();
   await expect(page.getByText(/PAUSE20/)).toBeVisible();
   await buyer.reload();
+  await buyer.getByLabel("Search products").fill("HillPeak water resistant");
+  await expect(card).toHaveCount(1);
   await buyer.getByLabel("Search products").fill("Trail Timer");
   await expect(card).toHaveCount(1);
   await expect(card.locator("img")).toHaveJSProperty("complete", true);

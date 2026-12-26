@@ -53,6 +53,8 @@ function db() {
  CREATE TABLE IF NOT EXISTS disputes(orderId TEXT,sku INTEGER,reason TEXT,status TEXT,note TEXT,created TEXT,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS restrictions(email TEXT PRIMARY KEY,reason TEXT);
  CREATE TABLE IF NOT EXISTS policies(sku INTEGER PRIMARY KEY,days INTEGER,blocked INTEGER,note TEXT);
+ CREATE TABLE IF NOT EXISTS campaigns(
+ position INTEGER PRIMARY KEY,label TEXT,title TEXT,body TEXT,selection TEXT,starts TEXT,ends TEXT,enabled INTEGER);
  CREATE TABLE IF NOT EXISTS pages(slug TEXT PRIMARY KEY,title TEXT,body TEXT,enabled INTEGER);
  CREATE TABLE IF NOT EXISTS opsLog(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,subject TEXT,created TEXT);
  CREATE TABLE IF NOT EXISTS hiddenReviews(orderId TEXT,sku INTEGER,reason TEXT,PRIMARY KEY(orderId,sku));
@@ -61,6 +63,9 @@ function db() {
  CREATE TABLE IF NOT EXISTS supportMessages(id INTEGER PRIMARY KEY,orderId TEXT NOT NULL,author TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,closed INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS supportByOrder ON supportMessages(orderId,id);
  CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY,seller TEXT,name TEXT,category TEXT,description TEXT,image BLOB,price INTEGER,stock INTEGER,status TEXT DEFAULT 'Pending',note TEXT DEFAULT '');
+ CREATE TABLE IF NOT EXISTS productDetails(
+ submission INTEGER PRIMARY KEY,sku INTEGER UNIQUE,brand TEXT NOT NULL,
+ kind TEXT NOT NULL,colour TEXT NOT NULL,warranty TEXT NOT NULL,specifications TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS variants(submission INTEGER PRIMARY KEY,base TEXT NOT NULL,label TEXT NOT NULL,sku INTEGER UNIQUE);
  CREATE TABLE IF NOT EXISTS listings(sku INTEGER PRIMARY KEY,seller TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,description TEXT NOT NULL,image BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS thresholds(seller TEXT,sku INTEGER,level INTEGER NOT NULL,PRIMARY KEY(seller,sku));
@@ -198,6 +203,25 @@ export async function authenticate(data: FormData) {
   return "";
 }
 
+export async function accountSessions(revokeOthers = false) {
+  const token = (await cookies()).get("vistoraSession")?.value;
+  if (!token || typeof revokeOthers !== "boolean") throw Error("Sign in again.");
+  const email = await currentCustomer();
+  if (!email) throw Error("Sign in again.");
+  return transaction(() => {
+    const now = Date.now();
+    const store = db();
+    if (revokeOthers)
+      store.prepare("DELETE FROM sessions WHERE email=? AND token<>?").run(email, token);
+    return store.prepare(
+      "SELECT expires,token=? AS here FROM sessions WHERE email=? AND expires>? ORDER BY here DESC,expires DESC",
+    ).all(token, email, now).map((row) => ({
+      current: !!row.here,
+      expires: Number(row.expires),
+    }));
+  });
+}
+
 export async function signOut() {
   const jar = await cookies();
   db()
@@ -213,6 +237,7 @@ async function owner() {
   return guest && /^[a-f0-9-]{36}$/.test(guest) ? guest : undefined;
 }
 export type Receipt = {
+  gift?: { note: string; wrap: boolean };
   lines?: {
     sku: number;
     quantity: number;
@@ -295,7 +320,11 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
     !/^\d{6}$/.test(address[5])
   )
     return "Check your address, phone and PIN.";
+  const gift = data.get("gift") === "yes";
+  const note = gift ? String(data.get("giftNote") ?? "").trim() : "";
+  if (note.length > 240) return "Shorten the gift message to 240 characters.";
   const receipt: Receipt = {
+    ...(gift ? { gift: { note, wrap: data.has("giftWrap") } } : {}),
     id,
     items: [],
     total: 0,
@@ -620,10 +649,30 @@ export async function setMembership(active:boolean) {
   return true;
 }
 
+function campaigns(includeDrafts = false) {
+  const now = stamp();
+  return db()
+    .prepare(
+      "SELECT * FROM campaigns WHERE ?=1 OR (enabled=1 AND starts<=? AND (ends='' OR ends>?)) ORDER BY position",
+    )
+    .all(Number(includeDrafts), now, now)
+    .map((row) => ({
+      position: Number(row.position),
+      label: String(row.label),
+      title: String(row.title),
+      body: String(row.body),
+      selection: JSON.parse(String(row.selection)) as number[],
+      starts: String(row.starts),
+      ends: String(row.ends),
+      enabled: !!row.enabled,
+    }));
+}
+
 export async function storefront() {
   const seller = await sellerEmail();
   return {
     seller,
+    campaigns: campaigns(),
     member: isMember(await currentCustomer()),
     zones: shippingZones(),
     items: catalogItems().map((p, sku) => {
@@ -712,6 +761,7 @@ export async function packingSlip(id: string) {
   return {
     id: order.id,
     date: order.date,
+    gift: order.gift,
     address: order.address,
     items: order.items,
     tracking: order.tracking,
@@ -732,6 +782,7 @@ function fulfillmentOrders(seller: string, id = "") {
       id: string;
       date: string;
       stage: number;
+      gift?: Receipt["gift"];
       courierEnabled: boolean;
       logistics: ReturnType<typeof parcel>;
       scans: ReturnType<typeof parcelEvents>;
@@ -749,6 +800,7 @@ function fulfillmentOrders(seller: string, id = "") {
     const shipment = groups.get(id) ?? {
       id,
       date: receipt.date,
+      gift: stage >= 0 && stage < 3 ? receipt.gift : undefined,
       stage,
       courierEnabled: pickupEnabled(),
       logistics,
@@ -1060,15 +1112,26 @@ export async function productReviews(
   };
 }
 
+function detailsFor(row: Record<string, unknown>) {
+  return {
+    brand: String(row.brand ?? ""),
+    kind: String(row.kind ?? ""),
+    colour: String(row.colour ?? ""),
+    warranty: String(row.warranty ?? ""),
+    specifications: String(row.specifications ?? ""),
+  };
+}
+
 function catalogItems() {
   const listings = db()
     .prepare(
-      "SELECT name,description,category,label,min(sku) OVER (PARTITION BY seller,category,base COLLATE NOCASE) AS family FROM listings LEFT JOIN variants USING(sku) ORDER BY sku",
+      "SELECT name,description,category,label,brand,kind,colour,warranty,specifications,min(sku) OVER (PARTITION BY seller,category,base COLLATE NOCASE) AS family FROM listings LEFT JOIN variants USING(sku) LEFT JOIN productDetails USING(sku) ORDER BY sku",
     )
     .all();
   return [
     ...products.map((product) => ({ ...product, family: "", option: "" })),
     ...listings.map((row) => ({
+      ...detailsFor(row),
       family: row.label ? String(row.family) : "",
       option: String(row.label ?? ""),
       name: String(row.name),
@@ -1089,6 +1152,11 @@ export async function listingPhoto(id: number) {
 export async function createListing(form: FormData) {
   const seller = await sellerEmail();
   if (!seller) throw Error("Seller access required");
+  const fields = ["brand", "kind", "colour", "warranty", "specifications"].map(
+    (key) => String(form.get(key) ?? "").trim(),
+  );
+  if (fields.some((value, i) => value.length > [60, 60, 40, 120, 800][i]))
+    return "Check the length of your product details.";
   const base = String(form.get("name") ?? "").trim();
   const label = String(form.get("variant") ?? "").trim();
   if (!base || label.length > 40) return "Check the product name and option.";
@@ -1180,6 +1248,11 @@ export async function createListing(form: FormData) {
           .lastInsertRowid,
       );
     }
+    if (revision)
+      db().prepare("DELETE FROM productDetails WHERE submission=?").run(revision);
+    db().prepare(
+      "INSERT INTO productDetails(submission,brand,kind,colour,warranty,specifications) VALUES(?,?,?,?,?,?)",
+    ).run(submission, ...fields);
     if (label)
       db()
         .prepare("INSERT INTO variants(submission,base,label) VALUES(?,?,?)")
@@ -1193,11 +1266,12 @@ export async function mySubmissions() {
   if (!seller) throw Error("Seller access required");
   return db()
     .prepare(
-      "SELECT id,coalesce(base,name) AS name,label,category,description,price,stock,status,note FROM submissions LEFT JOIN variants ON submission=id WHERE seller=? AND status!='Published' ORDER BY id DESC",
+      "SELECT id,coalesce(base,name) AS name,label,category,description,price,stock,status,note,brand,kind,colour,warranty,specifications FROM submissions LEFT JOIN variants v ON v.submission=id LEFT JOIN productDetails d ON d.submission=id WHERE seller=? AND status!='Published' ORDER BY id DESC",
     )
     .all(seller)
     .map((row) => ({
       id: Number(row.id),
+      ...detailsFor(row),
       variant: String(row.label ?? ""),
       name: String(row.name),
       category: String(row.category),
@@ -1222,11 +1296,12 @@ export async function pendingListings() {
   const email = await requireAdmin();
   return db()
     .prepare(
-      "SELECT * FROM submissions WHERE status='Pending' AND seller<>? ORDER BY id LIMIT 12",
+      "SELECT * FROM submissions LEFT JOIN productDetails ON submission=id WHERE status='Pending' AND seller<>? ORDER BY id LIMIT 12",
     )
     .all(email)
     .map((row) => ({
       id: Number(row.id),
+      ...detailsFor(row),
       seller: String(row.seller),
       name: String(row.name),
       description: String(row.description),
@@ -1271,6 +1346,7 @@ export async function moderateListing(
       );
     if (approve) {
       const sku = catalogItems().length;
+      db().prepare("UPDATE productDetails SET sku=? WHERE submission=?").run(sku, id);
       db().prepare("UPDATE variants SET sku=? WHERE submission=?").run(sku, id);
       db()
         .prepare("INSERT INTO listings VALUES (?,?,?,?,?,?)")
@@ -1506,6 +1582,7 @@ export async function salesReport(days: number) {
   const rows = await salesRows(days);
   const names = catalogItems();
   const orders = new Set<string>();
+  const monthly = new Map<string, { orders: Set<string>; gross: number; returns: number }>();
   const cancelled = new Set<string>();
   const lines = new Map<
     number,
@@ -1534,6 +1611,13 @@ export async function salesReport(days: number) {
       returned: 0,
       net: 0,
     };
+    const month = new Date(Date.parse(String(row.placed)) + 19800000)
+      .toISOString().slice(0, 7);
+    const period = monthly.get(month) ?? { orders: new Set<string>(), gross: 0, returns: 0 };
+    period.orders.add(id);
+    period.gross += amount;
+    if (row.returned) period.returns += amount;
+    monthly.set(month, period);
     gross += amount;
     line.units += units;
     if (row.returned) {
@@ -1543,6 +1627,13 @@ export async function salesReport(days: number) {
     lines.set(sku, line);
   }
   return {
+    monthly: [...monthly.entries()]
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([month, period]) => ({
+        month,
+        orders: period.orders.size,
+        net: period.gross - period.returns,
+      })),
     unitsSold: [...lines.values()].reduce((sum, line) => sum + line.units, 0),
     unitsReturned: [...lines.values()].reduce(
       (sum, line) => sum + line.returned,
@@ -2054,7 +2145,7 @@ export async function saveSearch(criteria: SearchCriteria) {
     !query.trim() ||
     query.length > 120 ||
     !filters ||
-    !["Featured", "Lowest price", "Highest rated"].includes(sort)
+    !["Featured", "Lowest price", "Highest price", "Highest rated", "Most reviewed"].includes(sort)
   )
     return "Check your search terms.";
   const { min, max, rating, available } = filters;
@@ -2540,6 +2631,17 @@ export async function operations() {
   const rows = store
     .prepare("SELECT id,summary FROM orders ORDER BY rowid DESC")
     .all();
+  const totals = new Map<string, number>();
+  for (const line of store.prepare(
+    `SELECT a.sku,sum(a.units*p.price) AS net FROM allocations a
+     JOIN orders o ON o.id=a.orderId JOIN salePrices p USING(orderId,sku)
+     LEFT JOIN returns r USING(orderId,sku)
+     WHERE json_extract(o.summary,'$.cancelledAt') IS NULL AND coalesce(r.status,'')!='Received'
+     GROUP BY a.sku`,
+  ).all()) {
+    const category = items[Number(line.sku)]?.category ?? "Uncategorised";
+    totals.set(category, (totals.get(category) ?? 0) + Number(line.net));
+  }
   let gmv = 0,
     repeat = 0,
     cancelled = 0;
@@ -2643,6 +2745,15 @@ export async function operations() {
     }));
   return {
     zones: shippingZones(),
+    campaigns: campaigns(true),
+    activeCustomers: Number(store.prepare(
+      "SELECT COUNT(DISTINCT email) AS n FROM sessions WHERE expires>?",
+    ).get(Date.now())?.n),
+    categories: [...totals.entries()].map(([category, net]) => ({ category, net }))
+      .sort((a, b) => b.net - a.net),
+    returnedOrders: Number(store.prepare(
+      "SELECT count(DISTINCT orderId) AS n FROM returns WHERE status='Received'",
+    ).get()?.n),
     ledger: accounting(),
     rates: [...new Set(products.map((p) => p.category))].map((category) => ({
       category,
@@ -2711,6 +2822,44 @@ export async function manageStore(action: string, data: FormData) {
     status = field("status");
   if (note.length > 1000 || email === actor) return "Check your selection.";
   const store = db();
+  if (action === "campaign") {
+    const position = Number(field("position"));
+    const label = field("label");
+    const title = field("title");
+    const body = field("body");
+    const start = field("starts");
+    const end = field("ends");
+    const dates = [start, end].map((value) => {
+      if (!value) return "";
+      if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value)) return null;
+      const date = Date.parse(value + ":00+05:30");
+      if (!Number.isFinite(date) ||
+          new Date(date + 19800000).toISOString().slice(0,16) !== value)
+        return null;
+      return new Date(date).toISOString();
+    });
+    const [starts, ends] = dates;
+    const choices = data.getAll("featured").map(String).filter(Boolean);
+    const selection = [...new Set(choices.map(Number))];
+    const catalog = catalogItems();
+    if (
+      ![1, 2, 3].includes(position) ||
+      !label || label.length > 32 || !title || title.length > 55 ||
+      !body || body.length > 100 ||
+      starts === null || ends === null ||
+      (ends && ends <= (starts || stamp()) && data.has("enabled")) ||
+      (starts && ends && starts >= ends) ||
+      !selection.length || choices.length !== selection.length || selection.length > 4 ||
+      selection.some((sku) => !Number.isSafeInteger(sku) || sku < 0 ||
+        !catalog[sku] || policy(sku).blocked)
+    ) return "Choose distinct available products and check the campaign dates and text.";
+    return transaction(() => {
+      store.prepare("INSERT OR REPLACE INTO campaigns VALUES(?,?,?,?,?,?,?,?)")
+        .run(position, label, title, body, JSON.stringify(selection), starts, ends, Number(data.has("enabled")));
+      audit(actor, data.has("enabled") ? "Published campaign" : "Saved draft", title);
+      return "";
+    });
+  }
   if (action === "commission") {
     const category = field("category");
     const bps = Number(field("bps"));
