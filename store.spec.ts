@@ -455,6 +455,11 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   });
   await history.locator("summary").click();
   await expect(history.locator("li")).toHaveCount(3);
+  await buyer.getByText("Refresh tracking").click();
+  await expect(buyer.getByText(/Pickup cancelled.*waiting for/)).toBeVisible();
+  const timeline = buyer.getByRole("region", { name: "Shipment history" });
+  await expect(timeline).toContainText(original);
+  await expect(timeline).toContainText(revised);
   await expect(history.locator("li").nth(1)).toContainText(revised);
   await expect(history.locator("li").last()).toContainText(
     new RegExp("Pickup cancelled.*" + original),
@@ -468,6 +473,9 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(history.locator("li")).toHaveCount(4);
   await expect(history.locator("li").last()).toContainText(tracking);
   await history.locator("summary").click();
+  await buyer.getByText("Refresh tracking").click();
+  await expect(buyer.getByText("Current reference: " + tracking)).toBeVisible();
+  await expect(buyer.getByText(/Pickup cancelled.*waiting for/)).toHaveCount(0);
   expect(tracking).toMatch(/^VS-/);
 
   await page.getByText("Mark shipped").click();
@@ -560,7 +568,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(buyer.locator('li[aria-current="step"]')).toContainText(
     "Delivered",
   );
-  await expect(buyer.locator("details time")).toHaveCount(4);
+  await expect(buyer.locator('ol[aria-label="Delivery stages"] time')).toHaveCount(4);
   await buyer.getByText("Write a review").click();
   await buyer.locator("select[name=rating]").selectOption("4");
   await buyer

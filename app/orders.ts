@@ -221,6 +221,7 @@ export type Receipt = {
   cancelledAt?: string;
   shipments?: {
     logistics: ReturnType<typeof parcel>;
+    scans: ReturnType<typeof parcelEvents>;
     returnDays: number;
     timestamps: Record<number, string>;
     name: string;
@@ -249,26 +250,31 @@ export async function historyForGuest(): Promise<Receipt[]> {
           `SELECT sku,seller,rating,coalesce(stage,0) AS stage,coalesce(tracking,'') AS tracking FROM allocations LEFT JOIN fulfillment USING(orderId,seller) LEFT JOIN reviews USING(orderId,sku) WHERE orderId=?`,
         )
         .all(receipt.id)
-        .map((r) => ({
-          logistics: parcel(receipt.id, String(r.seller)),
-          returnDays:
-            receipt.lines?.find((l) => l.sku === Number(r.sku))?.returnDays ??
-            policy(Number(r.sku)).days,
-          name: catalogItems()[Number(r.sku)].name,
-          sku: Number(r.sku),
-          stage: Number(r.stage),
-          timestamps: Object.fromEntries(
-            db()
-              .prepare(
-                "SELECT stage,recorded FROM shipmentEvents WHERE orderId=? AND seller=?",
-              )
-              .all(receipt.id, r.seller)
-              .map((event) => [Number(event.stage), String(event.recorded)]),
-          ),
-          tracking: String(r.tracking),
-          reviewed: !!r.rating,
-          request: returnInfo(receipt.id, Number(r.sku)),
-        }));
+        .map((r) => {
+          const seller = String(r.seller);
+          const logistics = parcel(receipt.id, seller);
+          return {
+            logistics,
+            scans: logistics?.events ?? parcelEvents(receipt.id, seller),
+            returnDays:
+              receipt.lines?.find((l) => l.sku === Number(r.sku))?.returnDays ??
+              policy(Number(r.sku)).days,
+            name: catalogItems()[Number(r.sku)].name,
+            sku: Number(r.sku),
+            stage: Number(r.stage),
+            timestamps: Object.fromEntries(
+              db()
+                .prepare(
+                  "SELECT stage,recorded FROM shipmentEvents WHERE orderId=? AND seller=?",
+                )
+                .all(receipt.id, r.seller)
+                .map((event) => [Number(event.stage), String(event.recorded)]),
+            ),
+            tracking: String(r.tracking),
+            reviewed: !!r.rating,
+            request: returnInfo(receipt.id, Number(r.sku)),
+          };
+        });
       return receipt;
     });
 }

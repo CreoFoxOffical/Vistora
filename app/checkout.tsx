@@ -1,3 +1,4 @@
+import { ShipmentHistory } from "./shipment-history";
 import { OrderSupport } from "./support";
 import { customerProfile } from "./orders";
 import { deliveryOptions, type Zone } from "./delivery";
@@ -454,23 +455,28 @@ export function History({
                       <summary className="cursor-pointer font-semibold">
                         Track delivery
                       </summary>
-                      {line.logistics && (
+                      {line.logistics ? (
                         <div className="my-3 rounded-xl bg-slate-50 p-3">
                           <b>
-                            {line.logistics.carrier} � {line.logistics.step}
+                            {line.logistics.carrier} · {line.logistics.step}
                           </b>
                           <p className="break-all">
-                            Reference: {line.logistics.reference}
+                            Current reference: {line.logistics.reference}
                           </p>
-                          {line.logistics.events.map((event, i) => (
-                            <p key={i}>
-                              {event.label} �{" "}
-                              {new Date(event.at).toLocaleString("en-IN")}
-                            </p>
-                          ))}
                         </div>
+                      ) : line.scans.length > 0 && line.stage === 1 ? (
+                        <p className="my-3 rounded-xl bg-amber-50 p-3">
+                          Pickup cancelled. Your order is packed and waiting for
+                          a new pickup.
+                        </p>
+                      ) : null}
+                      {line.scans.length > 0 && (
+                        <section aria-label="Shipment history">
+                          <h4 className="font-medium">Shipment history</h4>
+                          <ShipmentHistory events={line.scans} />
+                        </section>
                       )}
-                      <ol className="mt-4 space-y-3">
+                      <ol aria-label="Delivery stages" className="mt-4 space-y-3">
                         {deliveryStages.map((label, index) => {
                           const date =
                             index === 0 ? order.date : line.timestamps[index];
