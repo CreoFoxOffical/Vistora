@@ -18,6 +18,7 @@ import { CouponBox, type Deal } from "./coupons";
 import { placeOrder, historyForGuest, type Receipt } from "./orders";
 
 export function Checkout({
+  member,
   zones,
   initialPin,
   initialDeal,
@@ -26,6 +27,7 @@ export function Checkout({
   finish,
   customer,
 }: {
+  member: boolean;
   zones: Zone[];
   initialPin: string;
   initialDeal: Deal | null;
@@ -72,7 +74,7 @@ export function Checkout({
     (sum, p, i) => sum + p.price * (bag[i] || 0),
     0,
   );
-  const options = deliveryOptions(pin, total - saving, zones);
+  const options = deliveryOptions(pin, total - saving, zones, member);
   const selectedRate =
     options.find((rate) => rate.method === method) ?? options[0];
   return (

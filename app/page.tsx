@@ -25,6 +25,7 @@ import { publicPages } from "./orders";
 import { Seller } from "./seller";
 import { storefront } from "./orders";
 import { products as initialProducts, money, type Bag } from "./catalog";
+import { setMembership } from "./orders";
 import { Account } from "./account";
 import { editShopping, type Edit, type Shopping } from "./catalog";
 import { shoppingSession, updateShopping } from "./orders";
@@ -109,10 +110,14 @@ export default function Store() {
     [],
   );
   const [seller, setSeller] = useState("");
+  const [member,setMember]=useState(false);
+  const [updatingMembership,setUpdatingMembership]=useState(false);
+  const [membershipError,setMembershipError]=useState("");
   async function refreshCatalog() {
     const catalog = await storefront();
     setProducts(catalog.items);
     setZones(catalog.zones);
+    setMember(catalog.member);
     setSeller(catalog.seller);
     setPages(await publicPages());
     return catalog.items;
@@ -702,7 +707,7 @@ export default function Store() {
           </div>
           {panel === "Compare products" && (
             <Comparison
-              zones={zones}
+              member={member} zones={zones}
               ids={compared}
               products={products}
               imageFor={imageFor}
@@ -720,7 +725,7 @@ export default function Store() {
           )}
           {panel === "Checkout" && (
             <Checkout
-              zones={zones}
+              member={member} zones={zones}
               initialPin={destination}
               initialDeal={coupon}
               products={products}
@@ -777,10 +782,26 @@ export default function Store() {
               <Account
                 email={email}
                 changed={() => {
+                  setMembershipError("");
                   setReady(false);
                   return loadCustomer(true);
                 }}
               />
+              {email && <section className="my-3 rounded-xl border border-blue-100 bg-blue-50 p-4 space-y-2">
+                <h3 className="font-semibold">Plus membership</h3>
+                <p>{member ? "Active · Free standard delivery" : "Get free standard delivery on every eligible order."}</p>
+                <p className="text-sm">Free during the demo. Express rates still apply.</p>
+                <button disabled={updatingMembership} onClick={async()=>{
+                  setUpdatingMembership(true);
+                  setMembershipError("");
+                  try {
+                    if(await setMembership(!member)) await refreshCatalog();
+                    else setMembershipError("Sign in and verify your email to manage membership.");
+                  } catch {setMembershipError("Reopen your account to check membership status.");}
+                  finally {setUpdatingMembership(false);}
+                }}>{member?"Leave Plus":"Join Plus"}</button>
+                {membershipError && <p role="alert">{membershipError}</p>}
+              </section>}
               {email && email !== seller && <JoinSeller key={email} />}
               {email && email === seller && (
                 <button onClick={() => open("Seller center")}>
@@ -894,7 +915,7 @@ export default function Store() {
               )}
               {product.stock > 0 && (
                 <DeliveryEstimate
-                  zones={zones}
+                  member={member} zones={zones}
                   price={product.price}
                   pin={destination}
                   change={setDestination}

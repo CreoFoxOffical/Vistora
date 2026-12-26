@@ -17,6 +17,24 @@ async function verify(page: Page) {
 import { execFileSync } from "node:child_process";
 import { test, expect } from "@playwright/test";
 test.use({ channel: "msedge" });
+test("verified Plus benefits survive refresh and end on cancellation",async ({page})=>{
+  await page.goto("/");
+  const account=page.getByRole("button",{name:"Account",exact:true});
+  await account.click();
+  await page.getByText("Create account").click();
+  await page.getByLabel("Email",{exact:true}).fill(crypto.randomUUID()+"@example.com");
+  await page.getByLabel("Password",{exact:true}).fill("sample-password");
+  await page.getByText("Register",{exact:true}).click();
+  await page.getByText("Join Plus",{exact:true}).click();
+  await expect(page.getByText(/verify your email to manage/)).toBeVisible();
+  await verify(page);
+  await page.getByText("Join Plus",{exact:true}).click();
+  await expect(page.getByText("Leave Plus")).toBeVisible();
+  await page.reload();
+  await account.click();
+  await page.getByText("Leave Plus").click();
+  await expect(page.getByText("Join Plus",{exact:true})).toBeVisible();
+});
 test("guest shopping", async ({ page, browser }) => {
   await page.goto("/");
   await page.setViewportSize({ width: 375, height: 800 });

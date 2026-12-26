@@ -1,17 +1,19 @@
 import { deliveryOptions, type Zone } from "./delivery";
 import { money } from "./catalog";
 export function DeliveryEstimate({
+  member,
   zones,
   price,
   pin,
   change,
 }: {
+  member: boolean;
   zones: Zone[];
   price: number;
   pin: string;
   change: (value: string) => void;
 }) {
-  const rates = deliveryOptions(pin, price, zones);
+  const rates = deliveryOptions(pin, price, zones, member);
   return (
     <section className="rounded-xl bg-slate-50 p-4 space-y-2">
       <label className="block font-semibold">

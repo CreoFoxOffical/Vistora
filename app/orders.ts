@@ -38,6 +38,7 @@ function db() {
     );
     database.exec(`PRAGMA busy_timeout=5000;
  PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS memberships(email TEXT PRIMARY KEY,joined TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS zones(prefix TEXT PRIMARY KEY,standard INTEGER,threshold INTEGER,express INTEGER,days INTEGER,enabled INTEGER);
  CREATE TABLE IF NOT EXISTS merchants(email TEXT PRIMARY KEY,shop TEXT,contact TEXT,pickup TEXT,pin TEXT,registration TEXT,state TEXT,note TEXT,updated TEXT);
  CREATE TABLE IF NOT EXISTS courierMessages(eventId TEXT PRIMARY KEY,reference TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL);
@@ -366,6 +367,7 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
       address[5],
       receipt.total,
       shippingZones(),
+      guest!.startsWith('customer:') && isMember(guest!.slice('customer:'.length)),
     ).find((option) => option.method === data.get("delivery"));
     if (!delivery || String(delivery.fee) !== data.get("deliveryFee"))
       return "Review the delivery method and fee before placing this order.";
@@ -582,10 +584,23 @@ function sellerEnabled(email: string) {
         (value) => value.trim().toLowerCase() === email,
       );
 }
+function isMember(email:string) {
+  return !!email && !!db().prepare("SELECT 1 FROM memberships JOIN verified USING(email) WHERE email=?").get(email);
+}
+
+export async function setMembership(active:boolean) {
+  const email = await verifiedCustomer();
+  if (!email || typeof active!=="boolean") return false;
+  if (active) db().prepare("INSERT OR IGNORE INTO memberships VALUES(?,?)").run(email,stamp());
+  else db().prepare("DELETE FROM memberships WHERE email=?").run(email);
+  return true;
+}
+
 export async function storefront() {
   const seller = await sellerEmail();
   return {
     seller,
+    member: isMember(await currentCustomer()),
     zones: shippingZones(),
     items: catalogItems().map((p, sku) => {
       const offer = bestOffer(sku);

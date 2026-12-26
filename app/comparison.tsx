@@ -4,6 +4,7 @@ import { money, type Bag, products as catalog } from "./catalog";
 
 type Product = (typeof catalog)[number] & { stock: number };
 export function Comparison({
+  member,
   zones,
   ids,
   products,
@@ -13,6 +14,7 @@ export function Comparison({
   bag,
   ready,
 }: {
+  member: boolean;
   zones: Zone[];
   ids: number[];
   products: Product[];
@@ -84,7 +86,7 @@ export function Comparison({
               p.stock ? p.stock + " available" : "Sold out",
             )}
             {row("Delivery", (p) => {
-              const rates = deliveryOptions(pin, p.price, zones);
+              const rates = deliveryOptions(pin, p.price, zones, member);
               if (!p.stock) return "Unavailable";
               if (!rates.length) return "Enter PIN";
               return rates.map((rate) => (
