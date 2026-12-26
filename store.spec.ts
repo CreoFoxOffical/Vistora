@@ -355,14 +355,48 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(page.getByText(/inventory updated/)).toBeVisible();
   await page.getByText("Sales orders").click();
   await page.getByText("Mark packed").click();
-  await page.getByText("Schedule demo pickup").click();
+  const pickupUrl = "/api/shipping/pickups";
+  const pickupHeaders = { Authorization: "Bearer local-pickup-connector-only-0000000001" };
+  const pendingPickups = async () => {
+    const response = await page.request.get(pickupUrl, { headers: pickupHeaders });
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    return (await response.json()).jobs;
+  };
+  const confirm = async (job: { revision: number; reference: string }, waybill = "") => {
+    const response = await page.request.post(pickupUrl, {
+      headers: pickupHeaders,
+      data: {
+        revision: job.revision,
+        reference: job.reference,
+        carrier: waybill ? "Local courier" : "",
+        waybill,
+      },
+    });
+    return response.status();
+  };
+  expect((await page.request.get(pickupUrl)).status()).toBe(401);
+  await page.getByText("Schedule courier pickup").click();
   await page.getByLabel("Package weight in grams").fill("400");
-  await page.getByText("Book demo pickup").click();
-  await expect(page.getByText(/Courier status: Pickup booked/)).toBeVisible();
+  await page.getByText("Request pickup").click();
+  await expect(page.getByText(/Courier status: Awaiting confirmation/)).toBeVisible();
   const cancelledRef = await page.getByLabel("Tracking reference").inputValue();
+  await expect(page.getByText("Mark shipped")).toBeDisabled();
+  const [firstBooking] = await pendingPickups();
+  expect(firstBooking).toMatchObject({
+    reference: cancelledRef, action: "book", weightGrams: 400,
+    destination: { pin: "123456" },
+  });
   await buyer.getByText("Cancel order", { exact: true }).click();
   await buyer.getByText("Confirm cancellation").click();
   await expect(buyer.getByText(/Cancelled on/)).toBeVisible();
+  const [cancellation] = await pendingPickups();
+  expect(cancellation).toEqual({
+    reference: cancelledRef, action: "cancel", revision: expect.any(Number),
+  });
+  expect(await confirm(firstBooking, "OLD-1")).toBe(409);
+  expect(await confirm(cancellation)).toBe(200);
+  expect(await pendingPickups()).toEqual([]);
   await page.reload();
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Seller center").click();
@@ -446,25 +480,35 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     "Packed",
   );
   await expect(buyer.locator("details time")).toHaveCount(2);
-  await page.getByText("Schedule demo pickup").click();
+  await page.getByText("Schedule courier pickup").click();
   await page.getByLabel("Package weight in grams").fill("400");
-  await page.getByText("Book demo pickup").click();
-  await expect(page.getByText(/Courier status: Pickup booked/)).toBeVisible();
+  await page.getByText("Request pickup").click();
+  await expect(page.getByText(/Courier status: Awaiting confirmation/)).toBeVisible();
   const original = await page.getByLabel("Tracking reference").inputValue();
+  const [initialRequest] = await pendingPickups();
+  expect(initialRequest.reference).toBe(original);
   await page.getByText("Manage pickup").click();
   const windowSelect = page.locator('select[name="slot"]');
   await windowSelect.selectOption({ index: 3 });
   const revised = await windowSelect.inputValue();
   await page.getByText("Reschedule pickup", { exact: true }).click();
-  await expect(page.getByText("Demo pickup " + revised, { exact: false })).toBeVisible();
+  await expect(page.getByText("Pickup " + revised, { exact: false })).toBeVisible();
   await expect(page.getByLabel("Tracking reference")).toHaveValue(original);
+  const [changedRequest] = await pendingPickups();
+  expect(changedRequest.slot).toBe(revised);
+  expect(changedRequest.revision).toBeGreaterThan(initialRequest.revision);
+  expect(await confirm(initialRequest, "LATE-1")).toBe(409);
+  expect(await confirm(changedRequest, "AWB-1234")).toBe(200);
   await page.getByText("Cancel pickup", { exact: true }).click();
   await expect(page.getByLabel("Tracking reference")).toHaveValue("");
+  const [retired] = await pendingPickups();
+  expect(retired.action).toBe("cancel");
+  expect(await confirm(retired)).toBe(200);
   const history = page.locator("section").filter({ hasText: original }).locator("details").filter({
     has: page.getByText("Shipment history", { exact: true }),
   });
   await history.locator("summary").click();
-  await expect(history.locator("li")).toHaveCount(3);
+  await expect(history.locator("li")).toHaveCount(4);
   await buyer.getByText("Refresh tracking").click();
   await expect(buyer.getByText(/Pickup cancelled.*waiting for/)).toBeVisible();
   const timeline = buyer.getByRole("region", { name: "Shipment history" });
@@ -474,17 +518,26 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(history.locator("li").last()).toContainText(
     new RegExp("Pickup cancelled.*" + original),
   );
-  await page.getByText("Schedule demo pickup").click();
+  await page.getByText("Schedule courier pickup").click();
   await page.getByLabel("Package weight in grams").fill("400");
-  await page.getByText("Book demo pickup").click();
-  await expect(page.getByText(/Courier status: Pickup booked/)).toBeVisible();
+  await page.getByText("Request pickup").click();
+  await expect(page.getByText(/Courier status: Awaiting confirmation/)).toBeVisible();
   const tracking = await page.getByLabel("Tracking reference").inputValue();
+  const [job] = await pendingPickups();
+  expect(job.reference).toBe(tracking);
+  expect(await confirm(job, "AWB-4242")).toBe(200);
+  expect(await confirm(job, "AWB-4242")).toBe(200);
+  expect(await confirm(job, "DUPLICATE")).toBe(409);
+  expect(await pendingPickups()).toEqual([]);
+  await page.getByText("Refresh orders").click();
+  await expect(page.getByText(/Local courier.*Waybill AWB-4242/)).toBeVisible();
   expect(tracking).not.toBe(original);
-  await expect(history.locator("li")).toHaveCount(4);
-  await expect(history.locator("li").last()).toContainText(tracking);
+  await expect(history.locator("li")).toHaveCount(6);
+  await expect(history.locator("li").nth(4)).toContainText(tracking);
   await history.locator("summary").click();
   await buyer.getByText("Refresh tracking").click();
   await expect(buyer.getByText("Current reference: " + tracking)).toBeVisible();
+  await expect(buyer.getByText("Waybill AWB-4242")).toBeVisible();
   await expect(buyer.getByText(/Pickup cancelled.*waiting for/)).toHaveCount(0);
   expect(tracking).toMatch(/^VS-/);
 

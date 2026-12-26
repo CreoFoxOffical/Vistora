@@ -74,11 +74,15 @@ export function Dispatch({
   id,
   stage,
   booking,
+  courierEnabled,
   refresh,
 }: {
   id: string;
   stage: number;
+  courierEnabled: boolean;
   booking: {
+    pickup: { accepted: boolean; waybill: string } | null;
+    carrier: string;
     reference: string;
     slot: string;
     step: string;
@@ -89,15 +93,17 @@ export function Dispatch({
   if (stage === 1 && !booking)
     return (
       <details className="rounded-lg border p-3">
-        <summary className="cursor-pointer">Schedule demo pickup</summary>
+        <summary className="cursor-pointer">{courierEnabled ? "Schedule courier pickup" : "Schedule demo pickup"}</summary>
         <Task
-          label="Book demo pickup"
+          label={courierEnabled ? "Request pickup" : "Book demo pickup"}
           run={(form) =>
-            bookPickup(id, String(form.get("slot")), Number(form.get("weight")))
+            bookPickup(id, String(form.get("slot")), Number(form.get("weight")), courierEnabled)
           }
           refresh={refresh}
         >
-          <p>Simulated courier. No package will be collected.</p>
+          <p>{courierEnabled
+            ? "The courier must confirm this request before you can mark it shipped."
+            : "Simulated courier. No package will be collected."}</p>
           <Slot />
           <label>
             Package weight in grams
@@ -117,11 +123,14 @@ export function Dispatch({
     <div className="p-3 bg-blue-50 rounded-lg space-y-2">
       {booking.weight > 0 && (
         <p>
-          Demo pickup {booking.slot} IST · {booking.weight} g ·{" "}
+          {booking.pickup ? "Pickup" : "Demo pickup"} {booking.slot} IST · {booking.weight} g ·{" "}
           {booking.reference}
         </p>
       )}
-      <b>Courier status: {booking.step}</b>
+      <b>Courier status: {booking.pickup && !booking.pickup.accepted ? "Awaiting confirmation" : booking.step}</b>
+      {booking.pickup?.accepted && (
+        <p className="break-all">{booking.carrier} · Waybill {booking.pickup.waybill}</p>
+      )}
       {stage === 1 && booking.weight > 0 && (
         <details className="rounded-lg border bg-white p-3">
           <summary className="cursor-pointer">Manage pickup</summary>

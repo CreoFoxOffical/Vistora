@@ -40,3 +40,37 @@ Set VISTORA_TRACKING_TOKEN to a random server secret of at least 32 characters. 
 After dispatch, send `Out for delivery` followed by `Delivered`. For an unsuccessful attempt send `Delivery failed` after `Out for delivery`, then `Retry scheduled` before the next `Out for delivery`.
 
 Use a unique event ID per scan with up to 100 letters, digits, underscores or hyphens. Retry the same payload with the same ID. Both the first successful update and an identical retry return 200. A conflicting ID or invalid status transition returns 409. An unknown reference returns 404 and invalid credentials return 401.
+
+## Courier pickup connector
+
+The storefront defaults to demo pickups. Set `VISTORA_PICKUP_TOKEN` only after connecting a trusted booking worker. Use a dedicated random bearer token of at least 32 characters, separate from the tracking token. The worker receives delivery addresses and buyer phone numbers. Keep credentials on the server, use HTTPS and exclude response bodies from logs. The API returns 503 when disabled and 401 when authentication fails.
+
+The worker polls the following endpoint with its pickup token.
+
+    GET /api/shipping/pickups
+    Authorization: Bearer <pickup token>
+
+The response contains up to 25 pending jobs in revision order. Use `?after=25` to continue after revision 25. Start each polling pass at zero to retry unfinished work. A booking job includes the following fields.
+
+    {
+      "revision": 25,
+      "action": "book",
+      "reference": "VS-EXAMPLE",
+      "slot": "2027-02-18 09-13",
+      "timeZone": "Asia/Kolkata",
+      "weightGrams": 400,
+      "origin": {"shop":"Demo Shop","contact":"9000000000","street":"Demo road","pin":"400001"},
+      "destination": {"name":"Demo buyer","phone":"9000000001","street":"Example street","city":"Mumbai","state":"Maharashtra","pin":"400002"}
+    }
+
+For allowlisted sellers without a pickup address, map `origin.locationId` to a registered origin in the worker. It is the SHA-256 hex digest of the normalized seller email. Confirm bookings only after the carrier accepts them. The seller must refresh Sales orders to see the waybill and enable shipping. Buyers can refresh tracking in My orders.
+
+    POST /api/shipping/pickups
+    Authorization: Bearer <pickup token>
+    Content-Type: application/json
+
+    {"reference":"VS-EXAMPLE","revision":25,"carrier":"Demo Express","waybill":"AWB-100"}
+
+Use one worker per store. Treat the reference as the stable parcel identifier and the revision as the operation ID. Persist the provider booking ID against the reference. Apply a newer book revision for the same reference as a reschedule. A cancel job contains only action, revision and reference. Cancel any existing collection, then acknowledge with just the reference and revision. A cancelled order queues cancellations for all connected pickups. Manual and simulated shipments stay outside this queue.
+
+An identical confirmation returns 200 again. A superseded revision or a conflicting confirmation returns 409. Reconcile with the latest job before retrying. A missing reference returns 404. Use the store reference for subsequent tracking events. The connector requires a separate worker to translate these requests into the chosen provider’s API calls.

@@ -458,10 +458,18 @@ export function History({
                       {line.logistics ? (
                         <div className="my-3 rounded-xl bg-slate-50 p-3">
                           <b>
-                            {line.logistics.carrier} · {line.logistics.step}
+                            {line.logistics.carrier} ·{" "}
+                            {line.logistics.pickup && !line.logistics.pickup.accepted
+                              ? "Awaiting confirmation"
+                              : line.logistics.step}
                           </b>
                           <p className="break-all">
                             Current reference: {line.logistics.reference}
+                            {line.logistics.pickup?.waybill && (
+                              <span className="block">
+                                Waybill {line.logistics.pickup.waybill}
+                              </span>
+                            )}
                           </p>
                         </div>
                       ) : line.scans.length > 0 && line.stage === 1 ? (

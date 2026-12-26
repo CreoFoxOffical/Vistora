@@ -42,6 +42,10 @@ function db() {
  CREATE TABLE IF NOT EXISTS zones(prefix TEXT PRIMARY KEY,standard INTEGER,threshold INTEGER,express INTEGER,days INTEGER,enabled INTEGER);
  CREATE TABLE IF NOT EXISTS merchants(email TEXT PRIMARY KEY,shop TEXT,contact TEXT,pickup TEXT,pin TEXT,registration TEXT,state TEXT,note TEXT,updated TEXT);
  CREATE TABLE IF NOT EXISTS courierMessages(eventId TEXT PRIMARY KEY,reference TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS pickupJobs(
+ revision INTEGER PRIMARY KEY AUTOINCREMENT,reference TEXT UNIQUE NOT NULL,
+ action TEXT NOT NULL,accepted INTEGER DEFAULT 0,carrier TEXT,waybill TEXT,updated TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS pendingJobs ON pickupJobs(accepted,revision);
  CREATE TABLE IF NOT EXISTS retiredPickups(reference TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS logistics(orderId TEXT,seller TEXT,reference TEXT UNIQUE,slot TEXT,weight INTEGER,carrier TEXT,step TEXT,updated TEXT,PRIMARY KEY(orderId,seller));
  CREATE TABLE IF NOT EXISTS scans(id INTEGER PRIMARY KEY,orderId TEXT,seller TEXT,label TEXT,created TEXT);
@@ -728,6 +732,7 @@ function fulfillmentOrders(seller: string, id = "") {
       id: string;
       date: string;
       stage: number;
+      courierEnabled: boolean;
       logistics: ReturnType<typeof parcel>;
       scans: ReturnType<typeof parcelEvents>;
       tracking: string;
@@ -745,6 +750,7 @@ function fulfillmentOrders(seller: string, id = "") {
       id,
       date: receipt.date,
       stage,
+      courierEnabled: pickupEnabled(),
       logistics,
       scans: logistics?.events ?? parcelEvents(id, seller),
       tracking: String(row.tracking),
@@ -802,6 +808,7 @@ function moveParcel(
     )
       return false;
     if (stage === 1 && booking && booking.reference !== reference) return false;
+    if (stage === 1 && booking?.pickup && !booking.pickup.accepted) return false;
     if (stage === 2 && booking?.step === "Delivery failed") return false;
     if (stage > 0) {
       if (!booking)
@@ -2228,6 +2235,7 @@ function parcel(id: string, seller: string) {
   if (!row) return null;
   return {
     carrier: String(row.carrier),
+    pickup: pickupState(String(row.reference)),
     reference: String(row.reference),
     slot: String(row.slot),
     step: String(row.step),
@@ -2235,10 +2243,36 @@ function parcel(id: string, seller: string) {
     events: parcelEvents(id, seller),
   };
 }
-export async function bookPickup(id: string, slot: string, weight: number) {
+function pickupEnabled() {
+  const token = process.env.VISTORA_PICKUP_TOKEN;
+  return !!token && token.length >= 32 && token !== process.env.VISTORA_TRACKING_TOKEN;
+}
+
+function pickupState(reference: string) {
+  const job = db()
+    .prepare("SELECT accepted,waybill FROM pickupJobs WHERE reference=?")
+    .get(reference);
+  if (!job) return null;
+  return { accepted: !!job.accepted, waybill: String(job.waybill ?? "") };
+}
+
+function queuePickup(reference: string, action: "book" | "cancel") {
+  db().prepare(
+    "INSERT OR REPLACE INTO pickupJobs(reference,action,updated) VALUES(?,?,?)",
+  ).run(reference, action, stamp());
+}
+
+export async function bookPickup(
+  id: string,
+  slot: string,
+  weight: number,
+  connected = false,
+) {
   const seller = await sellerEmail();
   if (
     !seller ||
+    typeof connected !== "boolean" ||
+    (connected && !pickupEnabled()) ||
     !validSlot(slot) ||
     !Number.isInteger(weight) ||
     weight < 10 ||
@@ -2250,16 +2284,26 @@ export async function bookPickup(id: string, slot: string, weight: number) {
     const result = db()
       .prepare(
         `INSERT OR IGNORE INTO logistics
- SELECT DISTINCT a.orderId,a.seller,?,?,?,'Vistora demo courier','Pickup booked',? FROM allocations a JOIN orders o ON o.id=a.orderId JOIN fulfillment f USING(orderId,seller)
+ SELECT DISTINCT a.orderId,a.seller,?,?,?,?,'Pickup booked',? FROM allocations a JOIN orders o ON o.id=a.orderId JOIN fulfillment f USING(orderId,seller)
  WHERE a.orderId=? AND a.seller=? AND f.stage=1 AND json_extract(o.summary,'$.cancelledAt') IS NULL`,
       )
-      .run(ref, slot, weight, stamp(), id, seller);
+      .run(
+        ref,
+        slot,
+        weight,
+        connected ? "Courier request" : "Vistora demo courier",
+        stamp(),
+        id,
+        seller,
+      );
     if (!result.changes) return false;
-    scan(id, seller, "Pickup booked for " + slot + " · " + ref);
+    if (connected) queuePickup(ref, "book");
+    scan(id, seller, (connected ? "Pickup requested for " : "Pickup booked for ") + slot + " · " + ref);
     return true;
   });
 }
 function retirePickup(id: string, seller: string, reference: string, slot: string) {
+  if (pickupState(reference)) queuePickup(reference, "cancel");
   db().prepare("INSERT INTO retiredPickups VALUES(?)").run(reference);
   db().prepare("DELETE FROM logistics WHERE reference=?").run(reference);
   scan(id, seller, "Pickup cancelled for " + slot + " · " + reference);
@@ -2289,6 +2333,11 @@ export async function changePickup(
     } else {
       db().prepare("UPDATE logistics SET slot=?,updated=? WHERE reference=?")
         .run(slot, stamp(), reference);
+      if (pickupState(reference)) {
+        queuePickup(reference, "book");
+        db().prepare("UPDATE logistics SET carrier='Courier request' WHERE reference=?")
+          .run(reference);
+      }
       scan(id, seller, "Pickup rescheduled for " + slot);
     }
     return true;
@@ -2958,19 +3007,8 @@ export async function courierEvent(
   reference: string,
   status: string,
 ) {
-  const secret = process.env.VISTORA_TRACKING_TOKEN;
-  if (!secret || secret.length < 32) return 503;
-  if (
-    typeof auth !== "string" ||
-    auth.length > 512 ||
-    !timingSafeEqual(
-      createHash("sha256").update(auth).digest(),
-      createHash("sha256")
-        .update("Bearer " + secret)
-        .digest(),
-    )
-  )
-    return 401;
+  const error = carrierAuth(auth, process.env.VISTORA_TRACKING_TOKEN);
+  if (error) return error;
   if (
     typeof eventId !== "string" ||
     typeof reference !== "string" ||
@@ -3006,6 +3044,97 @@ export async function courierEvent(
     db()
       .prepare("INSERT INTO courierMessages VALUES(?,?,?,?)")
       .run(eventId, reference, status, stamp());
+    return 200;
+  });
+}
+
+function carrierAuth(auth: string, secret: string | undefined) {
+
+  if (!secret || secret.length < 32) return 503;
+  if (
+    typeof auth !== "string" ||
+    auth.length > 512 ||
+    !timingSafeEqual(
+      createHash("sha256").update(auth).digest(),
+      createHash("sha256")
+        .update("Bearer " + secret)
+        .digest(),
+    )
+  )
+    return 401;
+  return 0;
+}
+
+export async function pickupRequests(auth: string, after: number) {
+  if (!pickupEnabled()) return { status: 503, jobs: [] };
+  const error = carrierAuth(auth, process.env.VISTORA_PICKUP_TOKEN);
+  if (error) return { status: error, jobs: [] };
+  if (!Number.isSafeInteger(after) || after < 0) return { status: 400, jobs: [] };
+  const rows = db()
+    .prepare(
+      `SELECT j.revision,j.reference,j.action,l.slot,l.weight,o.address,
+ m.shop,m.contact,m.pickup,m.pin,l.seller
+ FROM pickupJobs j LEFT JOIN logistics l USING(reference)
+ LEFT JOIN orders o ON o.id=l.orderId LEFT JOIN merchants m ON m.email=l.seller
+ WHERE j.accepted=0 AND j.revision>? ORDER BY j.revision LIMIT 25`,
+    )
+    .all(after);
+  const jobs = rows.map((row) => {
+    const job = {
+      revision: Number(row.revision),
+      reference: String(row.reference),
+      action: String(row.action),
+    };
+    if (job.action === "cancel") return job;
+    const [name, phone, street, city, state, pin] = JSON.parse(String(row.address));
+    return {
+      ...job,
+      slot: String(row.slot),
+      timeZone: "Asia/Kolkata",
+      weightGrams: Number(row.weight),
+      origin: row.pickup
+        ? { shop: row.shop, contact: row.contact, street: row.pickup, pin: row.pin }
+        : { locationId: createHash("sha256").update(String(row.seller)).digest("hex") },
+      destination: { name, phone, street, city, state, pin },
+    };
+  });
+  return { status: 200, jobs };
+}
+
+export async function confirmPickup(
+  auth: string,
+  revision: number,
+  reference: string,
+  carrier: string,
+  waybill: string,
+) {
+  if (!pickupEnabled()) return 503;
+  const error = carrierAuth(auth, process.env.VISTORA_PICKUP_TOKEN);
+  if (error) return error;
+  if (
+    !Number.isSafeInteger(revision) || revision < 1 ||
+    typeof reference !== "string" || reference.length > 80 ||
+    typeof carrier !== "string" || typeof waybill !== "string" ||
+    carrier.length > 60 || waybill.length > 80
+  ) return 400;
+  return transaction(() => {
+    const job = db().prepare("SELECT * FROM pickupJobs WHERE reference=?").get(reference);
+    if (!job) return 404;
+    if (job.revision !== revision) return 409;
+    if (job.action === "book" &&
+      (!carrier.trim() || !/^[a-zA-Z0-9._-]{1,80}$/.test(waybill))) return 400;
+    if (job.action === "cancel" && (carrier || waybill)) return 400;
+    if (job.accepted)
+      return job.carrier === carrier && job.waybill === waybill ? 200 : 409;
+    if (job.action === "book") {
+      const parcel = db().prepare("SELECT orderId,seller FROM logistics WHERE reference=?").get(reference);
+      if (!parcel) return 409;
+      db().prepare("UPDATE logistics SET carrier=?,updated=? WHERE reference=?")
+        .run(carrier, stamp(), reference);
+      scan(String(parcel.orderId), String(parcel.seller), "Pickup confirmed by " + carrier + " · " + waybill);
+    }
+    db().prepare("UPDATE pickupJobs SET accepted=1,carrier=?,waybill=?,updated=? WHERE revision=?")
+      .run(carrier, waybill, stamp(), revision);
     return 200;
   });
 }

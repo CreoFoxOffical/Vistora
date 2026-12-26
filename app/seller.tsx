@@ -327,6 +327,7 @@ function Fulfillment({ reference }: { reference: string }) {
             id={order.id}
             stage={order.stage}
             booking={order.logistics}
+            courierEnabled={order.courierEnabled}
             refresh={reload}
           />
           {order.scans.length > 0 && (
@@ -402,7 +403,11 @@ function Fulfillment({ reference }: { reference: string }) {
                 </label>
               )}
               <button
-                disabled={busy || order.logistics?.step === "Delivery failed"}
+                disabled={
+                  busy ||
+                  order.logistics?.step === "Delivery failed" ||
+                  (order.logistics?.pickup && !order.logistics.pickup.accepted) === true
+                }
                 className="primary"
               >
                 {["Mark packed", "Mark shipped", "Mark delivered"][order.stage]}
