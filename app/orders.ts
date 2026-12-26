@@ -546,13 +546,26 @@ export async function cancelOrder(id: string) {
  WHERE id=? AND guest=? AND json_extract(summary,'$.cancelledAt') IS NULL AND NOT EXISTS (SELECT 1 FROM fulfillment WHERE orderId=orders.id AND stage>=2)`,
       )
       .run(new Date().toISOString(), id, guest);
-    if (result.changes)
-      db()
-        .prepare(
-          "UPDATE offers SET stock=stock+(SELECT units FROM allocations WHERE orderId=? AND allocations.seller=offers.seller AND allocations.sku=offers.sku) WHERE (seller,sku) IN (SELECT seller,sku FROM allocations WHERE orderId=?)",
+    if (!result.changes) return false;
+    const pickups = db()
+      .prepare(
+        "SELECT seller,reference,slot FROM logistics WHERE orderId=? AND step='Pickup booked'",
+      )
+      .all(id);
+    for (const pickup of pickups) {
+      retirePickup(
+        id,
+        String(pickup.seller),
+        String(pickup.reference),
+        String(pickup.slot),
+      );
+    }
+    db()
+      .prepare(
+        "UPDATE offers SET stock=stock+(SELECT units FROM allocations WHERE orderId=? AND allocations.seller=offers.seller AND allocations.sku=offers.sku) WHERE (seller,sku) IN (SELECT seller,sku FROM allocations WHERE orderId=?)",
         )
-        .run(id, id);
-    return result.changes === 1;
+      .run(id, id);
+    return true;
   });
 }
 
@@ -2246,6 +2259,12 @@ export async function bookPickup(id: string, slot: string, weight: number) {
     return true;
   });
 }
+function retirePickup(id: string, seller: string, reference: string, slot: string) {
+  db().prepare("INSERT INTO retiredPickups VALUES(?)").run(reference);
+  db().prepare("DELETE FROM logistics WHERE reference=?").run(reference);
+  scan(id, seller, "Pickup cancelled for " + slot + " · " + reference);
+}
+
 export async function changePickup(
   id: string,
   reference: string,
@@ -2266,9 +2285,7 @@ export async function changePickup(
       .get(id, seller, reference);
     if (!booking || booking.slot === slot) return false;
     if (slot === null) {
-      db().prepare("INSERT INTO retiredPickups VALUES(?)").run(reference);
-      db().prepare("DELETE FROM logistics WHERE reference=?").run(reference);
-      scan(id, seller, "Pickup cancelled for " + booking.slot + " · " + reference);
+      retirePickup(id, seller, reference, String(booking.slot));
     } else {
       db().prepare("UPDATE logistics SET slot=?,updated=? WHERE reference=?")
         .run(slot, stamp(), reference);

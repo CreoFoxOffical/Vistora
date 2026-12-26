@@ -353,6 +353,13 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByLabel("Alert at or below").fill("2");
   await page.getByText("Update inventory").click();
   await expect(page.getByText(/inventory updated/)).toBeVisible();
+  await page.getByText("Sales orders").click();
+  await page.getByText("Mark packed").click();
+  await page.getByText("Schedule demo pickup").click();
+  await page.getByLabel("Package weight in grams").fill("400");
+  await page.getByText("Book demo pickup").click();
+  await expect(page.getByText(/Courier status: Pickup booked/)).toBeVisible();
+  const cancelledRef = await page.getByLabel("Tracking reference").inputValue();
   await buyer.getByText("Cancel order", { exact: true }).click();
   await buyer.getByText("Confirm cancellation").click();
   await expect(buyer.getByText(/Cancelled on/)).toBeVisible();
@@ -364,6 +371,9 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(
     page.locator("section p").filter({ hasText: /Cancelled/ }),
   ).toBeVisible();
+  await page.getByText("Shipment history", { exact: true }).click();
+  await expect(page.getByText(/Pickup cancelled for/)).toContainText(cancelledRef);
+  await expect(page.getByText("Manage pickup")).toHaveCount(0);
   await buyer.reload();
   await expect(buyer.locator("article").first()).toContainText("2,121");
   await buyer.locator("article .card").first().click();
@@ -450,7 +460,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(page.getByLabel("Tracking reference")).toHaveValue(original);
   await page.getByText("Cancel pickup", { exact: true }).click();
   await expect(page.getByLabel("Tracking reference")).toHaveValue("");
-  const history = page.locator("details").filter({
+  const history = page.locator("section").filter({ hasText: original }).locator("details").filter({
     has: page.getByText("Shipment history", { exact: true }),
   });
   await history.locator("summary").click();
@@ -515,6 +525,11 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     Authorization: "Bearer demo-local-carrier-events-test-only-001",
   };
   const endpoint = "/api/shipping/events";
+  const cancelledScan = await page.request.post(endpoint, {
+    headers: carrierHeaders,
+    data: { ...trackingEvent, eventId: crypto.randomUUID(), reference: cancelledRef },
+  });
+  expect(cancelledScan.status()).toBe(404);
   expect(
     (await page.request.post(endpoint, { data: trackingEvent })).status(),
   ).toBe(401);
@@ -647,7 +662,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await slipPage.close();
   await buyer.reload();
   await buyer.getByLabel("Account", { exact: true }).click();
-  await buyer.getByText("Order updates (9 unread)").click();
+  await buyer.getByText("Order updates (10 unread)").click();
   await expect(
     buyer.getByText(new RegExp("Shipped:.*" + tracking)),
   ).toBeVisible();
