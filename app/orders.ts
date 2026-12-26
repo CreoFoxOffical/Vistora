@@ -1,11 +1,17 @@
 "use server";
 import { deliveryOptions } from "./delivery";
 import { after } from "next/server";
-import { randomInt, randomBytes, createHash } from "node:crypto";
+import {
+  timingSafeEqual,
+  randomInt,
+  randomBytes,
+  createHash,
+} from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { createTransport } from "nodemailer";
 import sharp from "sharp";
 import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { cookies } from "next/headers";
 import {
@@ -20,13 +26,31 @@ import { hash, compare } from "bcryptjs";
 let database: DatabaseSync;
 function db() {
   if (!database) {
-    mkdirSync(".data", { recursive: true });
+    const folder = process.env.VISTORA_DATA_DIR || ".data";
+    mkdirSync(process.env.VISTORA_TEST === "1" ? ".data" : folder, {
+      recursive: true,
+    });
+
     database = new DatabaseSync(
       process.env.VISTORA_TEST === "1"
         ? ".data/test-" + (process.env.VISTORA_RUN ?? process.pid) + ".sqlite"
-        : ".data/store.sqlite",
+        : join(folder, "store.sqlite"),
     );
-    database.exec(`CREATE TABLE IF NOT EXISTS orders(
+    database.exec(`PRAGMA busy_timeout=5000;
+ PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS zones(prefix TEXT PRIMARY KEY,standard INTEGER,threshold INTEGER,express INTEGER,days INTEGER,enabled INTEGER);
+ CREATE TABLE IF NOT EXISTS merchants(email TEXT PRIMARY KEY,shop TEXT,contact TEXT,pickup TEXT,pin TEXT,registration TEXT,state TEXT,note TEXT,updated TEXT);
+ CREATE TABLE IF NOT EXISTS courierMessages(eventId TEXT PRIMARY KEY,reference TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS logistics(orderId TEXT,seller TEXT,reference TEXT UNIQUE,slot TEXT,weight INTEGER,carrier TEXT,step TEXT,updated TEXT,PRIMARY KEY(orderId,seller));
+ CREATE TABLE IF NOT EXISTS scans(id INTEGER PRIMARY KEY,orderId TEXT,seller TEXT,label TEXT,created TEXT);
+ CREATE TABLE IF NOT EXISTS resolutions(orderId TEXT,sku INTEGER,kind TEXT,slot TEXT DEFAULT '',progress TEXT DEFAULT '',reference TEXT DEFAULT '',PRIMARY KEY(orderId,sku));
+ CREATE TABLE IF NOT EXISTS disputes(orderId TEXT,sku INTEGER,reason TEXT,status TEXT,note TEXT,created TEXT,PRIMARY KEY(orderId,sku));
+ CREATE TABLE IF NOT EXISTS restrictions(email TEXT PRIMARY KEY,reason TEXT);
+ CREATE TABLE IF NOT EXISTS policies(sku INTEGER PRIMARY KEY,days INTEGER,blocked INTEGER,note TEXT);
+ CREATE TABLE IF NOT EXISTS pages(slug TEXT PRIMARY KEY,title TEXT,body TEXT,enabled INTEGER);
+ CREATE TABLE IF NOT EXISTS opsLog(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,subject TEXT,created TEXT);
+ CREATE TABLE IF NOT EXISTS hiddenReviews(orderId TEXT,sku INTEGER,reason TEXT,PRIMARY KEY(orderId,sku));
+ CREATE TABLE IF NOT EXISTS orders(
  id TEXT PRIMARY KEY, guest TEXT NOT NULL, address TEXT NOT NULL, summary TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS supportMessages(id INTEGER PRIMARY KEY,orderId TEXT NOT NULL,author TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,closed INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS supportByOrder ON supportMessages(orderId,id);
@@ -44,6 +68,8 @@ function db() {
  CREATE TABLE IF NOT EXISTS shipmentEvents(orderId TEXT,seller TEXT,stage INTEGER,recorded TEXT NOT NULL,PRIMARY KEY(orderId,seller,stage));
  CREATE TABLE IF NOT EXISTS fulfillment(orderId TEXT,seller TEXT,stage INTEGER NOT NULL,tracking TEXT NOT NULL,PRIMARY KEY(orderId,seller));
  CREATE TABLE IF NOT EXISTS coupons(code TEXT PRIMARY KEY,seller TEXT,sku INTEGER,percent INTEGER,expires TEXT,enabled INTEGER DEFAULT 1);
+ CREATE TABLE IF NOT EXISTS feeRules(category TEXT PRIMARY KEY,bps INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS feeSnapshot(orderId TEXT,sku INTEGER,bps INTEGER,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS salePrices(orderId TEXT,sku INTEGER,price INTEGER NOT NULL,PRIMARY KEY(orderId,sku));
  CREATE TABLE IF NOT EXISTS sellerAlerts(id INTEGER PRIMARY KEY,seller TEXT NOT NULL,orderId TEXT NOT NULL,event TEXT NOT NULL,created TEXT NOT NULL,seen INTEGER DEFAULT 0);
  CREATE INDEX IF NOT EXISTS sellerAlertQueue ON sellerAlerts(seller,id);
@@ -79,7 +105,9 @@ export async function currentCustomer() {
   if (!token) return "";
   return String(
     db()
-      .prepare("SELECT email FROM sessions WHERE token=? AND expires>?")
+      .prepare(
+        "SELECT email FROM sessions WHERE token=? AND expires>? AND email NOT IN (SELECT email FROM restrictions)",
+      )
       .get(token, Date.now())?.email ?? "",
   );
 }
@@ -95,6 +123,8 @@ export async function authenticate(data: FormData) {
   )
     return "Enter a valid email and a password of 10�72 bytes.";
   const store = db();
+  if (store.prepare("SELECT 1 FROM restrictions WHERE email=?").get(email))
+    return "Account access restricted. Contact support.";
   const now = Date.now();
   store.prepare("DELETE FROM attempts WHERE untilTime<=?").run(now);
   const attempt = store
@@ -176,12 +206,19 @@ async function owner() {
   return guest && /^[a-f0-9-]{36}$/.test(guest) ? guest : undefined;
 }
 export type Receipt = {
-  lines?: { sku: number; quantity: number; price: number }[];
+  lines?: {
+    sku: number;
+    quantity: number;
+    price: number;
+    returnDays?: number;
+  }[];
   delivery?: ReturnType<typeof deliveryOptions>[number];
   coupon?: string;
   discount?: number;
   cancelledAt?: string;
   shipments?: {
+    logistics: ReturnType<typeof parcel>;
+    returnDays: number;
     timestamps: Record<number, string>;
     name: string;
     reviewed?: boolean;
@@ -210,6 +247,10 @@ export async function historyForGuest(): Promise<Receipt[]> {
         )
         .all(receipt.id)
         .map((r) => ({
+          logistics: parcel(receipt.id, String(r.seller)),
+          returnDays:
+            receipt.lines?.find((l) => l.sku === Number(r.sku))?.returnDays ??
+            policy(Number(r.sku)).days,
           name: catalogItems()[Number(r.sku)].name,
           sku: Number(r.sku),
           stage: Number(r.stage),
@@ -260,13 +301,27 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
     )
       return "Select 1 to 99 units per product.";
     receipt.items.push(n + " × " + p.name);
+    if (policy(Number(key)).blocked) return "Product restricted.";
     const offer = bestOffer(Number(key));
-    if (offer) selected.set(Number(key), offer);
+    selected.set(
+      Number(key),
+      offer ?? { seller: "__store__", price: p.price, stock: 99 },
+    );
+    if (
+      !offer &&
+      db().prepare("SELECT 1 FROM offers WHERE sku=?").get(Number(key))
+    )
+      return "Product unavailable.";
     const price = offer?.price ?? p.price;
     if (data.get("price" + key) !== String(price))
       return "Price changed. Reload and review your bag.";
     if (offer && offer.stock < n) return "Insufficient stock for " + p.name;
-    (receipt.lines ??= []).push({ sku: Number(key), quantity: n, price });
+    (receipt.lines ??= []).push({
+      sku: Number(key),
+      quantity: n,
+      price,
+      returnDays: policy(Number(key)).days,
+    });
     receipt.total += n * price;
   }
   if (!receipt.items.length) return "Your bag is empty.";
@@ -306,14 +361,20 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
       const discounted = receipt.lines?.find((line) => line.sku === deal.sku);
       if (discounted) discounted.price -= deal.perUnit;
     }
-    const delivery = deliveryOptions(address[5], receipt.total).find(
-      (option) => option.method === data.get("delivery"),
-    );
+    const delivery = deliveryOptions(
+      address[5],
+      receipt.total,
+      shippingZones(),
+    ).find((option) => option.method === data.get("delivery"));
     if (!delivery || String(delivery.fee) !== data.get("deliveryFee"))
       return "Review the delivery method and fee before placing this order.";
     receipt.delivery = delivery;
     receipt.total += delivery.fee;
     for (const [sku, offer] of selected) {
+      if (offer.seller === "__store__")
+        db()
+          .prepare("INSERT OR IGNORE INTO offers VALUES (?,?,?,?)")
+          .run(offer.seller, sku, offer.price, 99);
       const updated = db()
         .prepare(
           "UPDATE offers SET stock=stock-? WHERE seller=? AND sku=? AND price=? AND stock>=?",
@@ -326,6 +387,15 @@ export async function placeOrder(id: string, bag: Bag, data: FormData) {
       db()
         .prepare("INSERT INTO salePrices VALUES (?,?,?)")
         .run(id, sku, offer.price - (deal?.sku === sku ? deal.perUnit : 0));
+      db()
+        .prepare("INSERT INTO feeSnapshot VALUES(?,?,?)")
+        .run(
+          id,
+          sku,
+          offer.seller === "__store__"
+            ? 0
+            : commission(catalogItems()[sku].category),
+        );
     }
     const result = db()
       .prepare("INSERT OR IGNORE INTO orders VALUES (?,?,?,?)")
@@ -478,6 +548,7 @@ export async function cancelOrder(id: string) {
 
 function transaction<T>(work: () => T): T {
   const store = db();
+  if (store.isTransaction) return work();
   store.exec("BEGIN IMMEDIATE");
   try {
     const result = work();
@@ -492,37 +563,47 @@ type Offer = { seller: string; price: number; stock: number };
 function bestOffer(sku: number) {
   return db()
     .prepare(
-      "SELECT * FROM offers WHERE sku=? ORDER BY stock>0 DESC,price,seller LIMIT 1",
+      "SELECT * FROM offers WHERE sku=? AND seller NOT IN (SELECT email FROM merchants WHERE state!='Approved' UNION SELECT email FROM restrictions) ORDER BY seller='__store__',stock>0 DESC,price,seller LIMIT 1",
     )
     .get(sku) as Offer | undefined;
 }
 async function sellerEmail() {
   const email = await verifiedCustomer();
-  return email &&
-    process.env.VISTORA_SELLERS?.split(",")
-      .map((s) => s.trim().toLowerCase())
-      .includes(email)
-    ? email
-    : "";
+  return email && sellerEnabled(email) ? email : "";
+}
+function sellerEnabled(email: string) {
+  const row = db()
+    .prepare("SELECT state FROM merchants WHERE email=?")
+    .get(email);
+  return row
+    ? row.state === "Approved"
+    : !!process.env.VISTORA_SELLERS?.split(",").some(
+        (value) => value.trim().toLowerCase() === email,
+      );
 }
 export async function storefront() {
   const seller = await sellerEmail();
   return {
     seller,
+    zones: shippingZones(),
     items: catalogItems().map((p, sku) => {
       const offer = bestOffer(sku);
       const stats = db()
         .prepare(
-          "SELECT count(*) AS count,avg(rating) AS average FROM reviews WHERE sku=?",
+          "SELECT count(*) AS count,avg(rating) AS average FROM reviews WHERE sku=? AND (orderId,sku) NOT IN (SELECT orderId,sku FROM hiddenReviews)",
         )
         .get(sku)!;
 
       return {
         ...p,
+        restricted: policy(sku).blocked,
+        returnDays: policy(sku).days,
         rating: Number(Number(stats.average).toFixed(1)),
         reviews: Number(stats.count),
         price: offer?.price ?? p.price,
-        stock: offer?.stock ?? 99,
+        stock:
+          offer?.stock ??
+          (db().prepare("SELECT 1 FROM offers WHERE sku=?").get(sku) ? 0 : 99),
       };
     }),
   };
@@ -611,6 +692,7 @@ function fulfillmentOrders(seller: string, id = "") {
       id: string;
       date: string;
       stage: number;
+      logistics: ReturnType<typeof parcel>;
       tracking: string;
       items: string[];
       lines: { sku: number; request: ReturnInfo | null }[];
@@ -625,6 +707,7 @@ function fulfillmentOrders(seller: string, id = "") {
       id,
       date: receipt.date,
       stage,
+      logistics: parcel(id, seller),
       tracking: String(row.tracking),
       items: [],
       lines: [],
@@ -650,7 +733,17 @@ export async function advanceShipment(
   const seller = await sellerEmail();
   if (!seller || ![0, 1, 2].includes(stage) || typeof tracking !== "string")
     return false;
+  return moveParcel(id, stage, tracking, seller);
+}
+function moveParcel(
+  id: string,
+  stage: number,
+  tracking: string,
+  seller: string,
+) {
+  if (typeof tracking !== "string" || ![0, 1, 2].includes(stage)) return false;
   const reference = tracking.trim();
+  if (![0, 1, 2].includes(stage)) return false;
   if (stage === 1 && (!reference || reference.length > 80)) return false;
   return transaction(() => {
     const order = db()
@@ -660,6 +753,42 @@ export async function advanceShipment(
       )
       .get(id, seller);
     if (!order || Number(order.stage) !== stage) return false;
+    const booking = parcel(id, seller);
+    if (
+      stage === 1 &&
+      !booking &&
+      db().prepare("SELECT 1 FROM logistics WHERE reference=?").get(reference)
+    )
+      return false;
+    if (stage === 1 && booking && booking.reference !== reference) return false;
+    if (stage === 2 && booking?.step === "Delivery failed") return false;
+    if (stage > 0) {
+      if (!booking)
+        db()
+          .prepare("INSERT INTO logistics VALUES(?,?,?,?,?,?,?,?)")
+          .run(
+            id,
+            seller,
+            reference,
+            "Manual dispatch",
+            0,
+            "Manual",
+            "Shipped",
+            new Date().toISOString(),
+          );
+      else
+        db()
+          .prepare(
+            "UPDATE logistics SET step=?,updated=? WHERE orderId=? AND seller=?",
+          )
+          .run(
+            stage === 1 ? "Shipped" : "Delivered",
+            new Date().toISOString(),
+            id,
+            seller,
+          );
+      scan(id, seller, stage === 1 ? "Shipped" : "Delivered");
+    }
     db()
       .prepare(
         `INSERT INTO fulfillment VALUES (?,?,?,?) ON CONFLICT(orderId,seller) DO UPDATE SET stage=excluded.stage,tracking=CASE WHEN excluded.stage=2 THEN excluded.tracking ELSE fulfillment.tracking END`,
@@ -683,40 +812,86 @@ export async function advanceShipment(
   });
 }
 
-export type ReturnInfo = { status: string; reason: string };
+export type ReturnInfo = {
+  status: string;
+  reason: string;
+  case: ReturnType<typeof returnCase>;
+};
 function returnInfo(id: string, sku: number): ReturnInfo | null {
   const row = db()
     .prepare("SELECT status,reason FROM returns WHERE orderId=? AND sku=?")
     .get(id, sku);
   return row
-    ? { status: String(row.status), reason: String(row.reason) }
+    ? {
+        status: String(row.status),
+        reason: String(row.reason),
+        case: returnCase(id, sku),
+      }
     : null;
 }
 
-export async function requestReturn(id: string, sku: number, reason: string) {
+export async function requestReturn(
+  id: string,
+  sku: number,
+  reason: string,
+  kind = "Refund",
+) {
   const guest = await owner();
   if (
     !guest ||
+    !["Refund", "Replacement", "Exchange"].includes(kind) ||
     typeof reason !== "string" ||
     !reason.trim() ||
     reason.length > 300
   )
     return false;
-  return (
-    db()
+  return transaction(() => {
+    const parent = db()
+      .prepare("SELECT summary FROM orders WHERE id=? AND guest=?")
+      .get(id, guest);
+    if (!parent) return false;
+    const days =
+      (JSON.parse(String(parent.summary)) as Receipt).lines?.find(
+        (line) => line.sku === sku,
+      )?.returnDays ?? policy(sku).days;
+    if (!days) return false;
+    const saved = db()
       .prepare(
         `INSERT OR IGNORE INTO returns
  SELECT a.orderId,a.sku,?,'Requested' FROM allocations a
  JOIN orders o ON o.id=a.orderId JOIN fulfillment f USING(orderId,seller)
- WHERE o.guest=? AND a.orderId=? AND a.sku=? AND f.stage=3 AND json_extract(o.summary,'$.cancelledAt') IS NULL`,
+ WHERE o.guest=? AND a.orderId=? AND a.sku=? AND f.stage=3 AND coalesce((SELECT recorded FROM shipmentEvents WHERE orderId=a.orderId AND seller=a.seller AND stage=3),json_extract(o.summary,'$.date'))>=? AND json_extract(o.summary,'$.cancelledAt') IS NULL`,
       )
-      .run(reason.trim(), guest, id, sku).changes === 1
-  );
+      .run(
+        reason.trim(),
+        guest,
+        id,
+        sku,
+        new Date(Date.now() - days * 86400000).toISOString(),
+      ).changes;
+    if (!saved) return false;
+    db()
+      .prepare("INSERT INTO resolutions(orderId,sku,kind) VALUES(?,?,?)")
+      .run(id, sku, kind);
+    return true;
+  });
 }
 
-export async function reviewReturn(id: string, sku: number, status: string) {
-  const seller = await sellerEmail();
+export async function reviewReturn(
+  id: string,
+  sku: number,
+  status: string,
+  store = false,
+) {
+  const seller = store
+    ? (await requireAdmin(), "__store__")
+    : await sellerEmail();
+  return decideReturn(id, sku, status, seller);
+}
+function decideReturn(id: string, sku: number, status: string, seller: string) {
   if (!seller || !["Approved", "Declined", "Received"].includes(status))
+    return false;
+  if (status === "Received" && returnCase(id, sku).progress !== "Collected")
     return false;
   return transaction(() => {
     const result = db()
@@ -737,6 +912,19 @@ export async function reviewReturn(id: string, sku: number, status: string) {
       id,
       "Return " + status.toLowerCase() + ": " + catalogItems()[sku].name,
     );
+    if (status === "Received") {
+      const info = returnCase(id, sku);
+      if (info.progress !== "Collected") throw Error("Confirm pickup first");
+      db()
+        .prepare("UPDATE resolutions SET progress=? WHERE orderId=? AND sku=?")
+        .run(
+          info.kind === "Refund"
+            ? "Demo refund recorded"
+            : "Replacement pending",
+          id,
+          sku,
+        );
+    }
     if (status === "Received")
       db()
         .prepare(
@@ -794,7 +982,7 @@ export async function productReviews(
   const counts = [0, 0, 0, 0, 0, 0];
   for (const row of db()
     .prepare(
-      "SELECT rating,count(*) AS n FROM reviews WHERE sku=? GROUP BY rating",
+      "SELECT rating,count(*) AS n FROM reviews WHERE sku=? AND (orderId,sku) NOT IN (SELECT orderId,sku FROM hiddenReviews) GROUP BY rating",
     )
     .all(sku)) {
     counts[Number(row.rating)] = Number(row.n);
@@ -810,7 +998,7 @@ export async function productReviews(
   const offset = Math.min(page * 10, total);
   const rows = db()
     .prepare(
-      `SELECT rating,body,reply FROM reviews r LEFT JOIN reviewReplies USING(orderId,sku) WHERE sku=? AND (?=0 OR rating=?) ORDER BY ${order} LIMIT 10 OFFSET ?`,
+      `SELECT rating,body,reply FROM reviews r LEFT JOIN reviewReplies USING(orderId,sku) WHERE sku=? AND (orderId,sku) NOT IN (SELECT orderId,sku FROM hiddenReviews) AND (?=0 OR rating=?) ORDER BY ${order} LIMIT 10 OFFSET ?`,
     )
     .all(sku, rating, rating, offset);
   return {
@@ -1902,4 +2090,775 @@ export async function sellerPickList() {
       quantity: Number(row.quantity),
       orders: Number(row.orders),
     }));
+}
+
+function stamp() {
+  return new Date().toISOString();
+}
+function shippingZones() {
+  return db()
+    .prepare("SELECT * FROM zones ORDER BY length(prefix) DESC,prefix")
+    .all()
+    .map((z) => ({
+      prefix: String(z.prefix),
+      standard: Number(z.standard),
+      threshold: Number(z.threshold),
+      express: Number(z.express),
+      days: Number(z.days),
+      enabled: Boolean(z.enabled),
+    }));
+}
+function policy(sku: number) {
+  const row = db().prepare("SELECT * FROM policies WHERE sku=?").get(sku);
+  return { days: Number(row?.days ?? 7), blocked: Boolean(row?.blocked) };
+}
+function scan(id: string, seller: string, label: string) {
+  db()
+    .prepare("INSERT INTO scans(orderId,seller,label,created) VALUES(?,?,?,?)")
+    .run(id, seller, label, stamp());
+}
+function parcel(id: string, seller: string) {
+  const row = db()
+    .prepare("SELECT * FROM logistics WHERE orderId=? AND seller=?")
+    .get(id, seller);
+  if (!row) return null;
+  const events = db()
+    .prepare(
+      "SELECT label,created FROM scans WHERE orderId=? AND seller=? ORDER BY id",
+    )
+    .all(id, seller);
+  return {
+    carrier: String(row.carrier),
+    reference: String(row.reference),
+    slot: String(row.slot),
+    step: String(row.step),
+    weight: Number(row.weight),
+    events: events.map((r) => ({
+      label: String(r.label),
+      at: String(r.created),
+    })),
+  };
+}
+export async function bookPickup(id: string, slot: string, weight: number) {
+  const seller = await sellerEmail();
+  if (
+    !seller ||
+    !validSlot(slot) ||
+    !Number.isInteger(weight) ||
+    weight < 10 ||
+    weight > 30000
+  )
+    return false;
+  return transaction(() => {
+    const ref = "VS-" + crypto.randomUUID().slice(0, 12).toUpperCase();
+    const result = db()
+      .prepare(
+        `INSERT OR IGNORE INTO logistics
+ SELECT DISTINCT a.orderId,a.seller,?,?,?,'Vistora demo courier','Pickup booked',? FROM allocations a JOIN orders o ON o.id=a.orderId JOIN fulfillment f USING(orderId,seller)
+ WHERE a.orderId=? AND a.seller=? AND f.stage=1 AND json_extract(o.summary,'$.cancelledAt') IS NULL`,
+      )
+      .run(ref, slot, weight, stamp(), id, seller);
+    if (!result.changes) return false;
+    scan(id, seller, "Pickup booked for " + slot);
+    return true;
+  });
+}
+function validSlot(value: string) {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d\d-\d\d (09-13|14-18)$/.test(value)
+  )
+    return false;
+  const date = value.split(" ")[0];
+  return Array.from({ length: 7 }, (_, i) =>
+    new Date(Date.now() + 19800000 + (i + 1) * 86400000)
+      .toISOString()
+      .slice(0, 10),
+  ).includes(date);
+}
+export async function shipmentUpdate(id: string, next: string) {
+  const seller = await sellerEmail();
+  return updateStep(id, next, seller);
+}
+function updateStep(id: string, next: string, seller: string) {
+  if (
+    !seller ||
+    !["Out for delivery", "Delivery failed", "Retry scheduled"].includes(next)
+  )
+    return false;
+  return transaction(() => {
+    const item = parcel(id, seller);
+    if (
+      !item ||
+      !(next === "Out for delivery"
+        ? ["Shipped", "Retry scheduled"].includes(item.step)
+        : next === "Delivery failed"
+          ? item.step === "Out for delivery"
+          : item.step === "Delivery failed")
+    )
+      return false;
+    if (
+      !db()
+        .prepare(
+          "UPDATE logistics SET step=?,updated=? WHERE seller=? AND orderId=? AND EXISTS(SELECT 1 FROM fulfillment WHERE orderId=? AND seller=? AND stage=2)",
+        )
+        .run(next, stamp(), seller, id, id, seller).changes
+    )
+      return false;
+    scan(id, seller, next);
+    notifyBuyer(id, next + " - " + item.reference);
+    return true;
+  });
+}
+function returnCase(id: string, sku: number) {
+  const row = db()
+    .prepare(
+      "SELECT * FROM resolutions LEFT JOIN disputes USING(orderId,sku) WHERE orderId=? AND sku=?",
+    )
+    .get(id, sku);
+  return {
+    kind: String(row?.kind ?? "Refund"),
+    slot: String(row?.slot ?? ""),
+    progress: String(row?.progress ?? ""),
+    reference: String(row?.reference ?? ""),
+    dispute: String(row?.status ?? ""),
+    note: String(row?.note ?? ""),
+  };
+}
+export async function scheduleReturn(id: string, sku: number, slot: string) {
+  const guest = await owner();
+  if (!guest || !validSlot(slot)) return false;
+  return (
+    db()
+      .prepare(
+        `UPDATE resolutions SET slot=?,progress='Pickup scheduled',reference=? WHERE orderId=? AND sku=? AND progress IN ('','Pickup scheduled') AND EXISTS(SELECT 1 FROM returns r JOIN orders o ON o.id=r.orderId WHERE r.orderId=? AND r.sku=? AND r.status='Approved' AND o.guest=?)`,
+      )
+      .run(
+        slot,
+        "RT-" + crypto.randomUUID().slice(0, 8),
+        id,
+        sku,
+        id,
+        sku,
+        guest,
+      ).changes === 1
+  );
+}
+export async function processReturn(
+  id: string,
+  sku: number,
+  next: string,
+  store = false,
+) {
+  const seller = store
+    ? (await requireAdmin(), "__store__")
+    : await sellerEmail();
+  if (
+    !seller ||
+    !["Collected", "Replacement sent", "Replacement delivered"].includes(next)
+  )
+    return false;
+  return transaction(() => {
+    const prev = {
+      Collected: "Pickup scheduled",
+      "Replacement sent": "Replacement pending",
+      "Replacement delivered": "Replacement sent",
+    }[next]!;
+    const result = db()
+      .prepare(
+        "UPDATE resolutions SET progress=? WHERE orderId=? AND sku=? AND progress=? AND EXISTS(SELECT 1 FROM allocations WHERE orderId=? AND sku=? AND seller=?)",
+      )
+      .run(next, id, sku, prev, id, sku, seller);
+    if (!result.changes) return false;
+    if (
+      next === "Replacement sent" &&
+      !db()
+        .prepare(
+          "UPDATE offers SET stock=stock-(SELECT units FROM allocations WHERE orderId=? AND sku=?) WHERE seller=? AND sku=? AND stock>=(SELECT units FROM allocations WHERE orderId=? AND sku=?)",
+        )
+        .run(id, sku, seller, sku, id, sku).changes
+    )
+      throw Error("Stock unavailable");
+    notifyBuyer(id, next + ": " + catalogItems()[sku].name);
+    return true;
+  });
+}
+export async function raiseDispute(id: string, sku: number, reason: string) {
+  const guest = await owner();
+  if (
+    !guest ||
+    typeof reason !== "string" ||
+    reason.trim().length < 5 ||
+    reason.length > 500
+  )
+    return false;
+  return (
+    db()
+      .prepare(
+        `INSERT OR IGNORE INTO disputes SELECT r.orderId,r.sku,?,'Open','',? FROM returns r JOIN orders o ON o.id=r.orderId WHERE o.guest=? AND r.orderId=? AND r.sku=? AND r.status IN ('Declined','Requested','Approved')`,
+      )
+      .run(reason.trim(), stamp(), guest, id, sku).changes === 1
+  );
+}
+
+function audit(actor: string, action: string, subject: string) {
+  db()
+    .prepare("INSERT INTO opsLog(actor,action,subject,created) VALUES(?,?,?,?)")
+    .run(actor, action, subject, stamp());
+}
+export async function merchantProfile() {
+  const email = await currentCustomer();
+  if (!email) return null;
+  const row = db().prepare("SELECT * FROM merchants WHERE email=?").get(email);
+  return {
+    verified: !!(await verifiedCustomer()),
+    name: String(row?.shop ?? ""),
+    contact: String(row?.contact ?? ""),
+    pickup: String(row?.pickup ?? ""),
+    pin: String(row?.pin ?? ""),
+    registration: String(row?.registration ?? ""),
+    state: String(
+      row?.state ?? (sellerEnabled(email) ? "Approved" : "Not submitted"),
+    ),
+    note: String(row?.note ?? ""),
+  };
+}
+export async function applyMerchant(form: FormData) {
+  const email = await verifiedCustomer();
+  if (!email) return "Verify your account before applying.";
+  const [shop, contact, address, pin, registration] = [
+    "shop",
+    "contact",
+    "pickup",
+    "pin",
+    "registration",
+  ].map((k) => String(form.get(k) ?? "").trim());
+  if (
+    !shop ||
+    shop.length > 80 ||
+    !/^\d{10}$/.test(contact) ||
+    address.length < 5 ||
+    address.length > 250 ||
+    !deliveryOptions(pin, 0).length ||
+    !registration ||
+    registration.length > 60
+  )
+    return "Check business and pickup details.";
+  if (sellerEnabled(email)) return "Seller access already enabled.";
+  const result = db()
+    .prepare(
+      "INSERT INTO merchants VALUES (?,?,?,?,?,?,'Pending','',?) ON CONFLICT(email) DO UPDATE SET shop=excluded.shop,contact=excluded.contact,pickup=excluded.pickup,pin=excluded.pin,registration=excluded.registration,state='Pending',note='',updated=excluded.updated WHERE state='Changes required'",
+    )
+    .run(email, shop, contact, address, pin, registration, stamp());
+  return result.changes ? "" : "Application already under review or suspended.";
+}
+export async function operations() {
+  await requireAdmin();
+  const store = db();
+  const items = catalogItems();
+  const rows = store
+    .prepare("SELECT id,summary FROM orders ORDER BY rowid DESC")
+    .all();
+  let gmv = 0,
+    repeat = 0,
+    cancelled = 0;
+  const customers = store
+    .prepare(
+      "SELECT c.email,verifiedAt,reason FROM customers c LEFT JOIN verified USING(email) LEFT JOIN restrictions USING(email) ORDER BY c.rowid DESC",
+    )
+    .all();
+  const buyers = new Set<string>();
+  for (const row of store
+    .prepare(
+      "SELECT guest,count(*) AS n FROM orders WHERE json_extract(summary,'$.cancelledAt') IS NULL GROUP BY guest",
+    )
+    .all()) {
+    buyers.add(String(row.guest));
+    if (Number(row.n) > 1) repeat++;
+  }
+  for (const row of rows) {
+    const r: Receipt = JSON.parse(String(row.summary));
+    if (r.cancelledAt) cancelled++;
+    else gmv += r.total - (r.delivery?.fee ?? 0);
+  }
+  const sellers = store
+    .prepare(
+      "SELECT * FROM merchants ORDER BY state='Pending' DESC,updated DESC",
+    )
+    .all()
+    .map((r) => ({
+      email: String(r.email),
+      shop: String(r.shop),
+      state: String(r.state),
+      pickup: String(r.pickup),
+      pin: String(r.pin),
+      registration: String(r.registration),
+      contact: String(r.contact),
+      note: String(r.note),
+    }));
+  const cases = store
+    .prepare(
+      "SELECT d.*,r.reason AS original,r.status AS decision,a.seller FROM disputes d JOIN returns r USING(orderId,sku) JOIN allocations a USING(orderId,sku) ORDER BY d.status='Open' DESC,d.created DESC",
+    )
+    .all()
+    .map((r) => ({
+      id: String(r.orderId),
+      sku: Number(r.sku),
+      name: items[Number(r.sku)].name,
+      seller: String(r.seller),
+      status: String(r.status),
+      note: String(r.note),
+      reason: String(r.reason),
+      original: String(r.original),
+      decision: String(r.decision),
+    }));
+  const reviews = store
+    .prepare(
+      "SELECT r.rowid AS id,r.sku,r.body,r.rating,h.reason FROM reviews r LEFT JOIN hiddenReviews h USING(orderId,sku) ORDER BY r.rowid DESC LIMIT 100",
+    )
+    .all()
+    .map((row) => ({
+      id: Number(row.id),
+      product: items[Number(row.sku)].name,
+      rating: Number(row.rating),
+      body: String(row.body),
+      reason: String(row.reason ?? ""),
+    }));
+  const shipments = store
+    .prepare(
+      `SELECT DISTINCT a.orderId,a.seller,coalesce(f.stage,0) AS stage,coalesce(f.tracking,'') AS tracking,json_extract(o.summary,'$.cancelledAt') AS cancelled FROM allocations a JOIN orders o ON o.id=a.orderId LEFT JOIN fulfillment f USING(orderId,seller) ORDER BY o.rowid DESC LIMIT 150`,
+    )
+    .all()
+    .map((r) => ({
+      id: String(r.orderId),
+      seller: String(r.seller),
+      stage: r.cancelled ? -1 : Number(r.stage),
+      tracking: String(r.tracking),
+      step: parcel(String(r.orderId), String(r.seller))?.step ?? "",
+    }));
+  const log = store
+    .prepare("SELECT * FROM opsLog ORDER BY id DESC LIMIT 50")
+    .all()
+    .map((r) => ({
+      id: Number(r.id),
+      actor: String(r.actor),
+      action: String(r.action),
+      subject: String(r.subject),
+      created: String(r.created),
+    }));
+  return {
+    zones: shippingZones(),
+    ledger: accounting(),
+    rates: [...new Set(products.map((p) => p.category))].map((category) => ({
+      category,
+      bps: commission(category),
+    })),
+    gmv,
+    orders: rows.length,
+    cancelled,
+    repeat,
+    buyers: buyers.size,
+    storeOrders: fulfillmentOrders("__store__").filter(
+      (o) => o.stage === 3 && o.lines.some((l) => l.request),
+    ),
+    warehouse: products.map((p, sku) => {
+      const offer = store
+        .prepare(
+          "SELECT price,stock FROM offers WHERE seller='__store__' AND sku=?",
+        )
+        .get(sku);
+      return {
+        sku,
+        name: p.name,
+        price: Number(offer?.price ?? p.price),
+        stock: Number(offer?.stock ?? 99),
+        created: !!offer,
+      };
+    }),
+    customers: customers.map((r) => ({
+      email: String(r.email),
+      verified: Boolean(r.verifiedAt),
+      reason: String(r.reason ?? ""),
+    })),
+    sellers,
+    cases,
+    reviews,
+    shipments,
+    log,
+    products: items.map((p, id) => ({ name: p.name, id, ...policy(id) })),
+    pages: await publicPages(true),
+    returns: Number(
+      store.prepare("SELECT count(*) AS n FROM returns").get()?.n,
+    ),
+  };
+}
+
+export async function publicPages(all = false) {
+  if (all) await requireAdmin();
+  return db()
+    .prepare("SELECT * FROM pages WHERE enabled=1 OR ?=1 ORDER BY slug")
+    .all(all ? 1 : 0)
+    .map((row) => ({
+      slug: String(row.slug),
+      title: String(row.title),
+      body: String(row.body),
+      enabled: Boolean(row.enabled),
+    }));
+}
+export async function manageStore(action: string, data: FormData) {
+  const actor = await requireAdmin();
+  const field = (name: string) => String(data.get(name) ?? "").trim();
+  const email = field("email"),
+    note = field("note"),
+    id = field("order"),
+    sku = Number(field("sku")),
+    status = field("status");
+  if (note.length > 1000 || email === actor) return "Check your selection.";
+  const store = db();
+  if (action === "commission") {
+    const category = field("category");
+    const bps = Number(field("bps"));
+    if (
+      !products.some((p) => p.category === category) ||
+      !Number.isSafeInteger(bps) ||
+      bps < 0 ||
+      bps > 5000
+    )
+      return "Enter a commission between 0 and 5000 basis points.";
+    return transaction(() => {
+      store
+        .prepare("INSERT OR REPLACE INTO feeRules VALUES (?,?)")
+        .run(category, bps);
+      audit(actor, "Commission " + bps + " bps", category);
+      return "";
+    });
+  }
+  if (action === "warehouse") {
+    const stock = Number(field("stock")),
+      price = Number(field("price"));
+    if (
+      !catalogItems()[sku] ||
+      !Number.isInteger(stock) ||
+      !Number.isInteger(price) ||
+      stock < 0 ||
+      stock > 100000 ||
+      price < 1 ||
+      price > 10000000
+    )
+      return "Check inventory.";
+    return transaction(() => {
+      const row = store
+        .prepare("SELECT 1 FROM offers WHERE sku=? AND seller='__store__'")
+        .get(sku);
+      if (row) {
+        if (
+          !store
+            .prepare(
+              "UPDATE offers SET price=?,stock=? WHERE seller='__store__' AND sku=? AND stock=? AND price=?",
+            )
+            .run(
+              price,
+              stock,
+              sku,
+              Number(field("oldStock")),
+              Number(field("oldPrice")),
+            ).changes
+        )
+          return "Stock changed. Refresh the dashboard.";
+      } else if (!products[sku] || field("oldStock") !== "new")
+        return "Refresh store inventory.";
+      else
+        store
+          .prepare("INSERT INTO offers VALUES ('__store__',?,?,?)")
+          .run(sku, price, stock);
+      audit(actor, "Store stock " + stock + " at " + price, String(sku));
+      return "";
+    });
+  }
+  if (action === "dispatch") {
+    if (!moveParcel(id, Number(field("stage")), field("tracking"), "__store__"))
+      return "Shipment changed. Refresh orders.";
+    audit(actor, action, id);
+    return "";
+  }
+  return transaction(() => {
+    let subject = email || id || String(sku);
+    if (action === "zone") {
+      const prefix = field("prefix");
+      if (!/^[1-9][0-9]{0,5}$/.test(prefix))
+        return "Use 1 to 6 digits starting with a nonzero digit.";
+      const [standard, threshold, express, days] = [
+        "standard",
+        "threshold",
+        "express",
+        "days",
+      ].map((k) => Number(field(k)));
+      if (
+        ![standard, threshold, express, days].every(Number.isSafeInteger) ||
+        standard < 0 ||
+        standard > 50000 ||
+        threshold < 0 ||
+        threshold > 1000000 ||
+        express < -1 ||
+        express > 50000 ||
+        days < 1 ||
+        days > 60
+      )
+        return "Check the rate and delivery days.";
+      if (status === "Remove rule")
+        store.prepare("DELETE FROM zones WHERE prefix=?").run(prefix);
+      else
+        store
+          .prepare("INSERT OR REPLACE INTO zones VALUES (?,?,?,?,?,?)")
+          .run(
+            prefix,
+            standard,
+            threshold,
+            express,
+            days,
+            Number(data.has("enabled")),
+          );
+      subject = prefix;
+    } else if (action === "seller") {
+      if (
+        !["Approved", "Suspended", "Changes required"].includes(status) ||
+        (!note && status !== "Approved") ||
+        !store
+          .prepare(
+            "UPDATE merchants SET state=?,note=?,updated=? WHERE email=? AND state=?",
+          )
+          .run(status, note, stamp(), email, field("previous")).changes
+      )
+        return "Enter feedback and refresh the seller status.";
+    } else if (action === "access") {
+      if (
+        !store.prepare("SELECT 1 FROM customers WHERE email=?").get(email) ||
+        store.prepare("SELECT 1 FROM reviewers WHERE email=?").get(email)
+      )
+        return "Reviewer accounts are managed separately.";
+      if (status === "Restrict" && note) {
+        store
+          .prepare("INSERT OR REPLACE INTO restrictions VALUES (?,?)")
+          .run(email, note);
+        store.prepare("DELETE FROM sessions WHERE email=?").run(email);
+      } else if (status === "Restore")
+        store.prepare("DELETE FROM restrictions WHERE email=?").run(email);
+      else return "Provide a reason.";
+    } else if (action === "policy") {
+      const days = Number(field("days"));
+      if (
+        !Number.isInteger(days) ||
+        days < 0 ||
+        days > 90 ||
+        !catalogItems()[sku]
+      )
+        return "Choose a valid product and 0 to 90 days.";
+      store
+        .prepare("INSERT OR REPLACE INTO policies VALUES(?,?,?,?)")
+        .run(sku, days, Number(data.has("blocked")), note);
+    } else if (action === "review") {
+      const row = store.prepare("SELECT * FROM reviews WHERE rowid=?").get(sku);
+      if (!row) return "Review unavailable.";
+      if (status === "Hide" && note)
+        store
+          .prepare("INSERT OR REPLACE INTO hiddenReviews VALUES(?,?,?)")
+          .run(row.orderId, row.sku, note);
+      else if (status === "Restore")
+        store
+          .prepare("DELETE FROM hiddenReviews WHERE orderId=? AND sku=?")
+          .run(row.orderId, row.sku);
+      else return "Provide a moderation reason.";
+    } else if (action === "page") {
+      const slug = field("slug"),
+        title = field("title");
+      if (
+        ![
+          "announcement",
+          "FAQ",
+          "Returns policy",
+          "Shipping policy",
+          "Privacy",
+        ].includes(slug) ||
+        !title ||
+        title.length > 100 ||
+        !note
+      )
+        return "Check your content.";
+      store
+        .prepare("INSERT OR REPLACE INTO pages VALUES(?,?,?,?)")
+        .run(slug, title, note, Number(data.has("enabled")));
+      subject = slug;
+    } else if (action === "dispute") {
+      const row = store
+        .prepare(
+          "SELECT a.seller,o.guest,r.status FROM allocations a JOIN orders o ON o.id=a.orderId JOIN returns r USING(orderId,sku) JOIN disputes d USING(orderId,sku) WHERE a.orderId=? AND a.sku=? AND d.status='Open'",
+        )
+        .get(id, sku);
+      if (
+        !row ||
+        row.seller === actor ||
+        row.guest === "customer:" + actor ||
+        !note ||
+        !["Resolve", "Authorize return"].includes(status)
+      )
+        return "Check decision and reason.";
+      if (
+        status === "Authorize return" &&
+        !store
+          .prepare(
+            "UPDATE returns SET status='Approved' WHERE orderId=? AND sku=? AND status IN ('Requested','Declined')",
+          )
+          .run(id, sku).changes
+      )
+        return "Return already processed.";
+      store
+        .prepare(
+          "UPDATE disputes SET status='Resolved',note=? WHERE orderId=? AND sku=?",
+        )
+        .run(note, id, sku);
+      notifyBuyer(id, "Dispute resolved: " + note);
+      store
+        .prepare(
+          "INSERT INTO sellerAlerts(seller,orderId,event,created) VALUES(?,?,?,?)",
+        )
+        .run(row.seller, id, "Dispute resolved", stamp());
+    } else return "Unknown operation.";
+    audit(actor, action + " " + status, subject);
+    return "";
+  });
+}
+
+function commission(category: string) {
+  return Number(
+    db().prepare("SELECT bps FROM feeRules WHERE category=?").get(category)
+      ?.bps ?? 0,
+  );
+}
+function accounting(seller = "") {
+  const result = new Map<
+    string,
+    {
+      seller: string;
+      available: number;
+      pending: number;
+      fee: number;
+      missing: number;
+    }
+  >();
+  const rows = db()
+    .prepare(
+      `SELECT a.seller,a.units,p.price,f.bps,coalesce(t.stage,0) AS stage,t.orderId,r.status,v.progress,json_extract(o.summary,'$.cancelledAt') AS cancelled,
+ (SELECT recorded FROM shipmentEvents WHERE orderId=a.orderId AND seller=a.seller AND stage=3) AS delivered,
+ a.sku,o.summary
+ FROM allocations a JOIN orders o ON o.id=a.orderId
+ LEFT JOIN salePrices p USING(orderId,sku)
+ LEFT JOIN feeSnapshot f USING(orderId,sku)
+ LEFT JOIN fulfillment t USING(orderId,seller)
+ LEFT JOIN returns r USING(orderId,sku)
+ LEFT JOIN resolutions v USING(orderId,sku)
+ WHERE (?='' OR a.seller=?) AND a.seller!='__store__'`,
+    )
+    .all(seller, seller);
+  for (const row of rows) {
+    const key = String(row.seller);
+    const line = result.get(key) ?? {
+      seller: key,
+      available: 0,
+      pending: 0,
+      fee: 0,
+      missing: 0,
+    };
+    result.set(key, line);
+    if (row.cancelled || row.status === "Received") continue;
+    if (row.price === null) {
+      line.missing++;
+      continue;
+    }
+    const gross = Number(row.units) * Number(row.price);
+    const fee = Math.round((gross * Number(row.bps ?? 0)) / 10000);
+    const order = JSON.parse(String(row.summary)) as Receipt;
+    const days =
+      order.lines?.find((item) => item.sku === row.sku)?.returnDays ?? 7;
+    const date = Date.parse(String(row.delivered));
+    const held =
+      row.stage !== 3 ||
+      !Number.isFinite(date) ||
+      Date.now() < date + days * 86400000 ||
+      ["Requested", "Approved"].includes(String(row.status));
+    line.fee += fee;
+    if (held) line.pending += gross - fee;
+    else line.available += gross - fee;
+  }
+  return [...result.values()];
+}
+export async function sellerStatement() {
+  const email = await sellerEmail();
+  if (!email) throw Error("Seller access required");
+  return (
+    accounting(email)[0] ?? {
+      seller: email,
+      available: 0,
+      pending: 0,
+      fee: 0,
+      missing: 0,
+    }
+  );
+}
+
+export async function courierEvent(
+  auth: string,
+  eventId: string,
+  reference: string,
+  status: string,
+) {
+  const secret = process.env.VISTORA_TRACKING_TOKEN;
+  if (!secret || secret.length < 32) return 503;
+  if (
+    typeof auth !== "string" ||
+    auth.length > 512 ||
+    !timingSafeEqual(
+      createHash("sha256").update(auth).digest(),
+      createHash("sha256")
+        .update("Bearer " + secret)
+        .digest(),
+    )
+  )
+    return 401;
+  if (
+    typeof eventId !== "string" ||
+    typeof reference !== "string" ||
+    typeof status !== "string" ||
+    !/^[a-zA-Z0-9_-]{1,100}$/.test(eventId) ||
+    !reference ||
+    reference.length > 80 ||
+    ![
+      "Out for delivery",
+      "Delivery failed",
+      "Retry scheduled",
+      "Delivered",
+    ].includes(status)
+  )
+    return 400;
+  return transaction(() => {
+    const seen = db()
+      .prepare("SELECT * FROM courierMessages WHERE eventId=?")
+      .get(eventId);
+    if (seen)
+      return seen.reference === reference && seen.status === status ? 200 : 409;
+    const parcelRow = db()
+      .prepare("SELECT orderId,seller,step FROM logistics WHERE reference=?")
+      .get(reference);
+    if (!parcelRow) return 404;
+    const { orderId, seller, step } = parcelRow;
+    const ok =
+      status === "Delivered"
+        ? step === "Out for delivery" &&
+          moveParcel(String(orderId), 2, "", String(seller))
+        : updateStep(String(orderId), status, String(seller));
+    if (!ok) return 409;
+    db()
+      .prepare("INSERT INTO courierMessages VALUES(?,?,?,?)")
+      .run(eventId, reference, status, stamp());
+    return 200;
+  });
 }

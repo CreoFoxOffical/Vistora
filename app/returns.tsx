@@ -1,3 +1,4 @@
+import { ReturnSteps } from "./logistics";
 import { useState } from "react";
 import { requestReturn, reviewReturn, type ReturnInfo } from "./orders";
 
@@ -6,14 +7,17 @@ export function ReturnPanel({
   sku,
   request,
   seller = false,
+  store = false,
   refresh,
 }: {
   id: string;
   sku: number;
   request: ReturnInfo | null;
   seller?: boolean;
+  store?: boolean;
   refresh: () => Promise<void>;
 }) {
+  const [kind, setKind] = useState("Refund");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [show, setShow] = useState(false);
@@ -22,8 +26,8 @@ export function ReturnPanel({
     setBusy(true);
     try {
       const ok = seller
-        ? await reviewReturn(id, sku, value)
-        : await requestReturn(id, sku, value);
+        ? await reviewReturn(id, sku, value, store)
+        : await requestReturn(id, sku, value, kind);
       setMessage(ok ? "" : "Request changed. Review the latest status.");
       await refresh();
     } catch {
@@ -39,6 +43,14 @@ export function ReturnPanel({
         <>
           <strong>Return: {request.status}</strong>
           <p className="break-words">{request.reason}</p>
+          <ReturnSteps
+            id={id}
+            sku={sku}
+            seller={seller}
+            store={store}
+            request={request}
+            refresh={refresh}
+          />
           {seller && request.status === "Requested" && (
             <div className="flex gap-5">
               <button disabled={busy} onClick={() => submit("Approved")}>
@@ -59,11 +71,13 @@ export function ReturnPanel({
               View return slip
             </a>
           )}
-          {seller && request.status === "Approved" && (
-            <button disabled={busy} onClick={() => submit("Received")}>
-              Confirm receipt and restock
-            </button>
-          )}
+          {seller &&
+            request.status === "Approved" &&
+            request.case.progress === "Collected" && (
+              <button disabled={busy} onClick={() => submit("Received")}>
+                Confirm receipt and restock
+              </button>
+            )}
           {request.status === "Received" && (
             <p>Demo return complete. No payment was collected.</p>
           )}
@@ -76,6 +90,18 @@ export function ReturnPanel({
             submit(String(new FormData(e.currentTarget).get("reason")));
           }}
         >
+          <label>
+            Preferred resolution
+            <select
+              className="border block w-full p-2"
+              value={kind}
+              onChange={(e) => setKind(e.target.value)}
+            >
+              <option>Refund</option>
+              <option>Replacement</option>
+              <option>Exchange</option>
+            </select>
+          </label>
           <label>
             Reason for return
             <textarea

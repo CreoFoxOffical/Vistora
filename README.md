@@ -4,7 +4,9 @@ Run npm ci and npm run dev with Node 24. The storefront uses SQLite in .data/sto
 
 ## Listing review
 
-Set VISTORA_SELLERS in .env.local to a comma-separated list of seller email addresses and restart the server. Sellers must verify their email before opening Seller center.
+Verified customers can apply through Account. A reviewer can approve applications in /admin. To set up initial sellers, set VISTORA_SELLERS in .env.local to a comma-separated list of seller email addresses and restart the server. These sellers also need to verify their email.
+
+See [Persistent hosting](HOSTING.md) for storage, shipping rules and the optional tracking endpoint.
 
 Register a separate reviewer account through Account and verify its email. Confirm the account belongs to the intended reviewer before granting access. From the project directory on the server that hosts the SQLite database, run:
 

@@ -8,7 +8,7 @@ if (!email || !["grant", "revoke"].includes(action))
 const path =
   process.env.VISTORA_TEST === "1" && process.env.VISTORA_RUN
     ? ".data/test-" + process.env.VISTORA_RUN + ".sqlite"
-    : ".data/store.sqlite";
+    : (process.env.VISTORA_DATA_DIR||".data")+"/store.sqlite";
 if (!existsSync(path))
   throw Error("Start the storefront and register the reviewer first.");
 const store = new DatabaseSync(path);

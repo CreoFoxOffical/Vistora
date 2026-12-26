@@ -1,6 +1,6 @@
 import { OrderSupport } from "./support";
 import { customerProfile } from "./orders";
-import { deliveryOptions } from "./delivery";
+import { deliveryOptions, type Zone } from "./delivery";
 import { BuyAgain, type ReorderProps } from "./buy-again";
 import { ReviewForm } from "./reviews";
 import { deliveryStages } from "./catalog";
@@ -18,6 +18,7 @@ import { CouponBox, type Deal } from "./coupons";
 import { placeOrder, historyForGuest, type Receipt } from "./orders";
 
 export function Checkout({
+  zones,
   initialPin,
   initialDeal,
   products,
@@ -25,6 +26,7 @@ export function Checkout({
   finish,
   customer,
 }: {
+  zones: Zone[];
   initialPin: string;
   initialDeal: Deal | null;
   products: typeof initialProducts;
@@ -70,7 +72,7 @@ export function Checkout({
     (sum, p, i) => sum + p.price * (bag[i] || 0),
     0,
   );
-  const options = deliveryOptions(pin, total - saving);
+  const options = deliveryOptions(pin, total - saving, zones);
   const selectedRate =
     options.find((rate) => rate.method === method) ?? options[0];
   return (
@@ -247,8 +249,10 @@ export function Checkout({
       <fieldset className="space-y-3 border-b pb-4">
         <legend className="font-semibold mb-2">Delivery options</legend>
         {!options.length && (
-          <p>
-            Enter a six-digit PIN starting with 1�9 for a delivery estimate.
+          <p role="status">
+            {/^[1-9][0-9]{5}$/.test(pin)
+              ? "Delivery is unavailable for this PIN. Choose a different address."
+              : "Enter a six-digit PIN starting with 1 to 9."}
           </p>
         )}
         {options.map((rate) => (
@@ -448,6 +452,22 @@ export function History({
                       <summary className="cursor-pointer font-semibold">
                         Track delivery
                       </summary>
+                      {line.logistics && (
+                        <div className="my-3 rounded-xl bg-slate-50 p-3">
+                          <b>
+                            {line.logistics.carrier} � {line.logistics.step}
+                          </b>
+                          <p className="break-all">
+                            Reference: {line.logistics.reference}
+                          </p>
+                          {line.logistics.events.map((event, i) => (
+                            <p key={i}>
+                              {event.label} �{" "}
+                              {new Date(event.at).toLocaleString("en-IN")}
+                            </p>
+                          ))}
+                        </div>
+                      )}
                       <ol className="mt-4 space-y-3">
                         {deliveryStages.map((label, index) => {
                           const date =
@@ -513,14 +533,24 @@ export function History({
                           }}
                         />
                       ))}
-                    {line.stage === 3 && (
-                      <ReturnPanel
-                        id={order.id}
-                        sku={line.sku}
-                        request={line.request}
-                        refresh={async () => setOrders(await historyForGuest())}
-                      />
+                    {line.stage === 3 && !line.request && (
+                      <p>
+                        {line.returnDays
+                          ? line.returnDays + "-day return window from delivery"
+                          : "Final sale"}
+                      </p>
                     )}
+                    {line.stage === 3 &&
+                      (line.request || line.returnDays > 0) && (
+                        <ReturnPanel
+                          id={order.id}
+                          sku={line.sku}
+                          request={line.request}
+                          refresh={async () =>
+                            setOrders(await historyForGuest())
+                          }
+                        />
+                      )}
                   </div>
                 ))
               ) : (

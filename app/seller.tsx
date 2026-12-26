@@ -1,3 +1,5 @@
+import { Statement } from "./statement";
+import { Dispatch } from "./logistics";
 import { SellerReviews } from "./reviews";
 import { Questions } from "./questions";
 import { InventoryPanel } from "./inventory";
@@ -51,6 +53,7 @@ export function Seller({
           "Sales orders",
           "Updates",
           "Reports",
+          "Statement",
           "Coupons",
           "Stock",
           "Questions",
@@ -73,7 +76,9 @@ export function Seller({
           </button>
         ))}
       </div>
-      {tab === "Updates" ? (
+      {tab === "Statement" ? (
+        <Statement />
+      ) : tab === "Updates" ? (
         <>
           <button onClick={() => refreshAlerts()}>Refresh sales updates</button>
           {alertError && <p role="alert">{alertError}</p>}
@@ -317,6 +322,12 @@ function Fulfillment({ reference }: { reference: string }) {
           {order.address.length > 0 && (
             <address>{order.address.join(", ")}</address>
           )}
+          <Dispatch
+            id={order.id}
+            stage={order.stage}
+            booking={order.logistics}
+            refresh={reload}
+          />
           {order.tracking && <p>Tracking {order.tracking}</p>}
           {order.stage >= 0 && order.stage < 3 && (
             <a
@@ -370,6 +381,9 @@ function Fulfillment({ reference }: { reference: string }) {
                 <label>
                   Tracking reference
                   <input
+                    key={order.logistics?.reference}
+                    defaultValue={order.logistics?.reference ?? ""}
+                    readOnly={!!order.logistics}
                     name="tracking"
                     maxLength={80}
                     required
@@ -377,7 +391,10 @@ function Fulfillment({ reference }: { reference: string }) {
                   />
                 </label>
               )}
-              <button disabled={busy} className="primary">
+              <button
+                disabled={busy || order.logistics?.step === "Delivery failed"}
+                className="primary"
+              >
                 {["Mark packed", "Mark shipped", "Mark delivered"][order.stage]}
               </button>
             </form>

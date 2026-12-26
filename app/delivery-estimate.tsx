@@ -1,15 +1,17 @@
-import { deliveryOptions } from "./delivery";
+import { deliveryOptions, type Zone } from "./delivery";
 import { money } from "./catalog";
 export function DeliveryEstimate({
+  zones,
   price,
   pin,
   change,
 }: {
+  zones: Zone[];
   price: number;
   pin: string;
   change: (value: string) => void;
 }) {
-  const rates = deliveryOptions(pin, price);
+  const rates = deliveryOptions(pin, price, zones);
   return (
     <section className="rounded-xl bg-slate-50 p-4 space-y-2">
       <label className="block font-semibold">
@@ -25,7 +27,11 @@ export function DeliveryEstimate({
       </label>
       <div aria-live="polite">
         {pin.length === 6 && !rates.length && (
-          <p>Enter a valid six-digit PIN code.</p>
+          <p>
+            {/^[1-9][0-9]{5}$/.test(pin)
+              ? "Delivery unavailable for this PIN."
+              : "Enter a valid six-digit PIN code."}
+          </p>
         )}
         {rates.map((rate) => (
           <div key={rate.method} className="flex justify-between py-1">

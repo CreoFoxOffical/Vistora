@@ -413,17 +413,23 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     "Packed",
   );
   await expect(buyer.locator("details time")).toHaveCount(2);
-  await page.getByLabel("Tracking reference").fill("DEMO-451");
+  await page.getByText("Schedule demo pickup").click();
+  await page.getByLabel("Package weight in grams").fill("400");
+  await page.getByText("Book demo pickup").click();
+  await expect(page.getByText(/Courier status: Pickup booked/)).toBeVisible();
+  const tracking = await page.getByLabel("Tracking reference").inputValue();
+  expect(tracking).toMatch(/^VS-/);
+
   await page.getByText("Mark shipped").click();
   await expect(page.getByText("Mark delivered")).toBeVisible();
   const salesSearch = page.getByLabel("Search sales orders");
   const stageFilter = page.getByLabel("Fulfillment stage");
-  await salesSearch.fill("demo-451");
+  await salesSearch.fill(tracking.toLowerCase());
   await stageFilter.selectOption("Shipped");
   await expect(page.getByText("1 of 2 orders")).toBeVisible();
   const ref = await page.getByRole("heading", { name: /Order #/ }).innerText();
   await salesSearch.fill(ref.slice(ref.indexOf("#")));
-  await expect(page.getByText("Tracking DEMO-451")).toBeVisible();
+  await expect(page.getByText("Tracking " + tracking)).toBeVisible();
   await stageFilter.selectOption("Cancelled");
   await expect(page.getByText("No matching sales orders.")).toBeVisible();
   await salesSearch.fill("smart watch");
@@ -433,13 +439,56 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
 
   await buyer.getByText("Cancel order", { exact: true }).click();
   await buyer.getByText("Confirm cancellation").click();
-  await expect(buyer.getByText(/Shipped.*DEMO-451/)).toBeVisible();
+  await expect(
+    buyer.locator("p").filter({ hasText: new RegExp("Shipped.*" + tracking) }),
+  ).toBeVisible();
   await expect(buyer.getByText("Cancel order", { exact: true })).toHaveCount(0);
   const shipped = await page.context().newPage();
   await labelPage.reload();
-  await expect(labelPage.getByText(/Tracking DEMO-451/)).toBeVisible();
+  await expect(labelPage.getByText("Tracking " + tracking)).toBeVisible();
   await shipped.goto(slipUrl);
-  await expect(shipped.getByText(/DEMO-451/)).toBeVisible();
+  await expect(shipped.getByText(tracking)).toBeVisible();
+  const trackingEvent = {
+    eventId: crypto.randomUUID(),
+    reference: tracking,
+    status: "Out for delivery",
+  };
+  const carrierHeaders = {
+    Authorization: "Bearer demo-local-carrier-events-test-only-001",
+  };
+  const endpoint = "/api/shipping/events";
+  expect(
+    (await page.request.post(endpoint, { data: trackingEvent })).status(),
+  ).toBe(401);
+  expect(
+    (
+      await page.request.post(endpoint, {
+        data: trackingEvent,
+        headers: carrierHeaders,
+      })
+    ).status(),
+  ).toBe(200);
+  expect(
+    (
+      await page.request.post(endpoint, {
+        data: trackingEvent,
+        headers: carrierHeaders,
+      })
+    ).status(),
+  ).toBe(200);
+  expect(
+    (
+      await page.request.post(endpoint, {
+        data: { ...trackingEvent, status: "Delivered" },
+        headers: carrierHeaders,
+      })
+    ).status(),
+  ).toBe(409);
+  await page.getByText("Refresh orders").click();
+  await page.getByText("Record failed attempt").click();
+  await expect(page.getByText("Mark delivered")).toBeDisabled();
+  await page.getByText("Schedule redelivery").click();
+  await expect(page.getByText("Mark delivered")).toBeEnabled();
   await page.getByText("Mark delivered").click();
   await expect(page.getByText("View packing slip")).toHaveCount(0);
   expect((await shipped.reload())?.status()).toBe(404);
@@ -452,7 +501,11 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await buyer.reload();
   await buyer.getByLabel("Account", { exact: true }).click();
   await buyer.getByText("My orders").click();
-  await expect(buyer.getByText(/Delivered.*DEMO-451/)).toBeVisible();
+  await expect(
+    buyer
+      .locator("p")
+      .filter({ hasText: new RegExp("Delivered.*" + tracking) }),
+  ).toBeVisible();
   await buyer.getByText("Track delivery").click();
   await expect(buyer.locator('li[aria-current="step"]')).toContainText(
     "Delivered",
@@ -518,14 +571,28 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   const unrelated = await browser.newPage();
   expect((await unrelated.goto(slipPage.url()))?.status()).toBe(404);
   await unrelated.close();
+  page.setDefaultTimeout(6000);
+  await buyer.getByText("Escalate to marketplace").click();
+  await buyer
+    .getByLabel("Describe the issue")
+    .fill("Please confirm pickup eligibility");
+  await buyer.getByText("Submit dispute").click();
+  await expect(buyer.getByText(/Dispute: Open/)).toBeVisible();
+  await buyer.getByRole("button", { name: "Schedule return pickup" }).click();
+  await expect(buyer.getByText(/Demo pickup.*RT-/)).toBeVisible();
+  await page.getByText("Refresh orders").click();
+  await expect(page.getByText(/Demo pickup.*RT-/)).toBeVisible();
+  await page.getByText("Confirm: Collected").click();
   await page.getByText("Confirm receipt and restock").click();
   await expect(page.getByText("Return: Received")).toBeVisible();
   expect((await slipPage.reload())?.status()).toBe(404);
   await slipPage.close();
   await buyer.reload();
   await buyer.getByLabel("Account", { exact: true }).click();
-  await buyer.getByText("Order updates (5 unread)").click();
-  await expect(buyer.getByText(/Shipped:.*DEMO-451/)).toBeVisible();
+  await buyer.getByText("Order updates (9 unread)").click();
+  await expect(
+    buyer.getByText(new RegExp("Shipped:.*" + tracking)),
+  ).toBeVisible();
   await expect(buyer.getByText(/Return received:/)).toBeVisible();
   await buyer.getByText("Mark all as read").click();
   await expect(buyer.getByText("All caught up.")).toBeVisible();
@@ -568,7 +635,7 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(buyer.getByText("No matching orders.")).toBeVisible();
   await buyer.getByText("Clear order filters").click();
   await expect(buyer.getByText(/Demo order #/)).toHaveCount(2);
-  await search.fill("DEMO-451");
+  await search.fill(tracking);
   await expect(buyer.getByText(/Demo order #/)).toHaveCount(1);
   await expect(buyer.getByText("Return: Received")).toBeVisible();
   await page.reload();
@@ -631,6 +698,105 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(admin.getByText(reviewer)).toBeVisible();
   await admin.goto("/admin");
   await admin.getByText("Open queue").click();
+  const applicant = await browser.newPage();
+  await applicant.goto("/");
+  await applicant.getByRole("button", { name: "Account", exact: true }).click();
+  await applicant.getByText("Create account").click();
+  await applicant
+    .getByLabel("Email", { exact: true })
+    .fill("demo-shop@example.com");
+  await applicant
+    .getByLabel("Password", { exact: true })
+    .fill("demo-shop-password");
+  await applicant.getByText("Register", { exact: true }).click();
+  await verify(applicant);
+  await applicant.getByText("Become a seller").click();
+  for (const [name, value] of Object.entries({
+    shop: "Demo Traders",
+    pin: "123456",
+    registration: "DEMO-123",
+    pickup: "Example road",
+    contact: "9123456789",
+  })) {
+    await applicant.locator('input[name="' + name + '"]').fill(value);
+  }
+  await applicant.getByText("Submit application").click();
+  await expect(applicant.getByText("Application: Pending")).toBeVisible();
+  await admin.getByText("Marketplace operations").click();
+  await admin.getByRole("button", { name: "Sellers", exact: true }).click();
+  await expect(admin.getByText(/Demo Traders/)).toBeVisible();
+  await admin.getByRole("button", { name: "Approved", exact: true }).click();
+  await expect(admin.getByText("Changes saved.")).toBeVisible();
+  await applicant.reload();
+  await applicant.getByRole("button", { name: "Account", exact: true }).click();
+  await expect(applicant.getByText("Seller center")).toBeVisible();
+  await applicant.close();
+  await admin.getByRole("button", { name: "Shipments", exact: true }).click();
+  await expect(admin.getByText(new RegExp(tracking))).toBeVisible();
+  await admin.getByRole("button", { name: "Disputes", exact: true }).click();
+  await expect(
+    admin.getByText(/Please confirm pickup eligibility/),
+  ).toBeVisible();
+  await admin
+    .getByLabel("Decision note")
+    .fill("Pickup was completed successfully.");
+  await admin.getByText("Resolve", { exact: true }).click();
+  await expect(
+    admin.getByText(/Pickup was completed successfully/),
+  ).toBeVisible();
+  await admin.getByRole("button", { name: "Content", exact: true }).click();
+  const banner = admin
+    .locator("form")
+    .filter({ has: admin.locator('input[value="announcement"]') });
+  await banner.getByLabel("Heading").fill("Marketplace news");
+  await banner
+    .getByLabel("Page content")
+    .fill("Weekend delivery slots are open");
+  await banner.getByLabel("Publish").check();
+  await banner.getByText("Save content").click();
+  await expect(admin.getByText("Changes saved.")).toBeVisible();
+  await admin
+    .getByRole("button", { name: "Delivery zones", exact: true })
+    .click();
+  await admin.getByLabel("PIN prefix").fill("811111");
+  await admin.getByLabel("Serviceable").uncheck();
+  await admin.getByText("Save delivery rule").click();
+  await expect(admin.getByText(/PIN 811111/)).toBeVisible();
+  await admin.getByLabel("PIN prefix").fill("811112");
+  await admin.getByLabel("Serviceable").check();
+  await admin.getByLabel("Express fee").fill("179");
+  await admin.getByText("Save delivery rule").click();
+  await expect(admin.getByText(/PIN 811112/)).toBeVisible();
+  await admin.getByRole("button", { name: "Warehouse", exact: true }).click();
+  await expect(admin.getByText("Store inventory")).toBeVisible();
+  const warehouse = admin
+    .locator("section")
+    .filter({ hasText: "Ceramic Table Lamp" })
+    .filter({ hasText: "Store stock" })
+    .last();
+  await warehouse.getByLabel("Store stock").fill("57");
+  await warehouse.getByText("Save warehouse stock").click();
+  await expect(admin.getByText("Changes saved.")).toBeVisible();
+  await admin.getByRole("button", { name: "Commissions", exact: true }).click();
+  await admin.getByLabel("Basis points").first().fill("100");
+  await admin.getByText("Save commission").first().click();
+  await expect(admin.getByText("Changes saved.")).toBeVisible();
+  const home = await browser.newPage();
+  await home.goto("/");
+  await expect(home.getByText("Weekend delivery slots are open")).toBeVisible();
+  await home.locator("article .card").first().click();
+  await home.getByLabel("Delivery PIN code", { exact: true }).fill("811111");
+  await expect(home.getByText(/Delivery unavailable/)).toBeVisible();
+  await home.getByLabel("Delivery PIN code", { exact: true }).fill("811112");
+  await expect(home.getByText(/Express.*179/)).toBeVisible();
+  await home.getByText("Add to bag").click();
+  await home.getByText("Guest checkout").click();
+  await expect(home.getByRole("radio", { name: /Express/ })).toBeVisible();
+  await home.locator('input[name="PIN"]').fill("811111");
+  await expect(home.getByText("Place demo order")).toBeDisabled();
+  await home.close();
+  await admin.getByText("Marketplace operations").click();
+
   await admin.getByText("Customer support").click();
   await expect(admin.getByText("Has my strap arrived?")).toBeVisible();
   await admin.getByText("Conversation").click();
@@ -768,6 +934,10 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
     .getByText("View packing slip")
     .getAttribute("href");
   expect(activeSlip).toBeTruthy();
+  await page.getByText("Statement", { exact: true }).click();
+  await expect(page.getByText("Estimated marketplace fees")).toBeVisible();
+  await expect(page.getByRole("definition").nth(1)).toContainText("1,363");
+  await expect(page.getByRole("definition").nth(2)).toContainText("14");
   await page.getByText("Reports", { exact: true }).click();
   await expect(page.getByTestId("net-sales")).toContainText("1,377");
   const download = page.waitForEvent("download");

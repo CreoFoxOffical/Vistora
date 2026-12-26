@@ -20,6 +20,8 @@ import { Updates } from "./updates";
 import { SearchLibrary, SaveSearch } from "./saved-searches";
 import { recentViews } from "./orders";
 import { unreadCount } from "./orders";
+import { JoinSeller } from "./join-seller";
+import { publicPages } from "./orders";
 import { Seller } from "./seller";
 import { storefront } from "./orders";
 import { products as initialProducts, money, type Bag } from "./catalog";
@@ -100,11 +102,19 @@ export default function Store() {
   const [products, setProducts] = useState(() =>
     initialProducts.map((p) => ({ ...p, stock: 99 })),
   );
+  const [zones, setZones] = useState<
+    Awaited<ReturnType<typeof storefront>>["zones"]
+  >([]);
+  const [pages, setPages] = useState<Awaited<ReturnType<typeof publicPages>>>(
+    [],
+  );
   const [seller, setSeller] = useState("");
   async function refreshCatalog() {
     const catalog = await storefront();
     setProducts(catalog.items);
+    setZones(catalog.zones);
     setSeller(catalog.seller);
+    setPages(await publicPages());
     return catalog.items;
   }
   const [recent, setRecent] = useState<number[]>([]);
@@ -290,6 +300,7 @@ export default function Store() {
   const results = products
     .map((p, id) => ({ ...p, id }))
     .filter((p) => {
+      if ("restricted" in p && p.restricted) return false;
       if (
         (query.trim() || section !== "Trending now") &&
         !matchesFilters(p, filters)
@@ -392,6 +403,17 @@ export default function Store() {
         )}
       </header>
       <main className="wrap" onClick={() => setMenu(false)}>
+        {pages
+          .filter((r) => r.slug === "announcement")
+          .map((r) => (
+            <section
+              key={r.slug}
+              className="my-4 rounded-xl p-3 bg-blue-50 break-words"
+            >
+              <b>{r.title}</b>
+              <p>{r.body}</p>
+            </section>
+          ))}
         {!query.trim() && section === "Trending now" && (
           <section className={"hero slide" + slide}>
             <img
@@ -604,6 +626,16 @@ export default function Store() {
             </button>
           )}
         </section>
+        <footer className="py-8 space-y-3">
+          {pages
+            .filter((r) => r.slug !== "announcement")
+            .map((row) => (
+              <details key={row.slug}>
+                <summary className="cursor-pointer">{row.title}</summary>
+                <p className="whitespace-pre-wrap break-words">{row.body}</p>
+              </details>
+            ))}
+        </footer>
       </main>
       {compared.length > 0 && (
         <div
@@ -647,6 +679,7 @@ export default function Store() {
           </div>
           {panel === "Compare products" && (
             <Comparison
+              zones={zones}
               ids={compared}
               products={products}
               imageFor={imageFor}
@@ -664,6 +697,7 @@ export default function Store() {
           )}
           {panel === "Checkout" && (
             <Checkout
+              zones={zones}
               initialPin={destination}
               initialDeal={coupon}
               products={products}
@@ -724,6 +758,7 @@ export default function Store() {
                   return loadCustomer(true);
                 }}
               />
+              {email && email !== seller && <JoinSeller key={email} />}
               {email && email === seller && (
                 <button onClick={() => open("Seller center")}>
                   Seller center <ArrowRight />
@@ -801,8 +836,17 @@ export default function Store() {
               )}
               <p>{product.description}</p>
               <p>{product.stock} available</p>
+              {"returnDays" in product && (
+                <p>
+                  {product.returnDays
+                    ? String(product.returnDays) +
+                      " days to request a return from delivery."
+                    : "Final sale"}
+                </p>
+              )}
               {product.stock > 0 && (
                 <DeliveryEstimate
+                  zones={zones}
                   price={product.price}
                   pin={destination}
                   change={setDestination}

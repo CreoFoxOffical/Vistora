@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { deliveryOptions } from "./delivery";
+import { deliveryOptions, type Zone } from "./delivery";
 import { money, type Bag, products as catalog } from "./catalog";
 
 type Product = (typeof catalog)[number] & { stock: number };
 export function Comparison({
+  zones,
   ids,
   products,
   imageFor,
@@ -12,6 +13,7 @@ export function Comparison({
   bag,
   ready,
 }: {
+  zones: Zone[];
   ids: number[];
   products: Product[];
   imageFor: (id: number) => string;
@@ -48,7 +50,7 @@ export function Comparison({
           onChange={(e) => setPin(e.target.value)}
         />
       </label>
-      {pin && !deliveryOptions(pin, 0).length && (
+      {pin && !deliveryOptions(pin, 0, zones).length && (
         <p>Enter a valid six-digit PIN.</p>
       )}
       <div className="overflow-x-auto">
@@ -82,7 +84,7 @@ export function Comparison({
               p.stock ? p.stock + " available" : "Sold out",
             )}
             {row("Delivery", (p) => {
-              const rates = deliveryOptions(pin, p.price);
+              const rates = deliveryOptions(pin, p.price, zones);
               if (!p.stock) return "Unavailable";
               if (!rates.length) return "Enter PIN";
               return rates.map((rate) => (

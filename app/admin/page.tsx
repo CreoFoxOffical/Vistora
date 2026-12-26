@@ -1,4 +1,5 @@
 "use client";
+import { Operations } from "./operations";
 import { SupportQueue } from "../support";
 import { useState } from "react";
 import {
@@ -79,6 +80,7 @@ export default function ReviewQueue() {
               Sign out
             </button>
           </div>
+          <Operations />
           <SupportQueue />
           <details>
             <summary>Recent decisions</summary>
