@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   bookPickup,
+  changePickup,
   shipmentUpdate,
   processReturn,
   scheduleReturn,
@@ -121,6 +122,27 @@ export function Dispatch({
         </p>
       )}
       <b>Courier status: {booking.step}</b>
+      {stage === 1 && booking.weight > 0 && (
+        <details className="rounded-lg border bg-white p-3">
+          <summary className="cursor-pointer">Manage pickup</summary>
+          <Task
+            label="Reschedule pickup"
+            run={(form) =>
+              changePickup(id, booking.reference, String(form.get("slot")))
+            }
+            refresh={refresh}
+          >
+            <Slot />
+          </Task>
+          <Task
+            label="Cancel pickup"
+            run={() => changePickup(id, booking.reference, null)}
+            refresh={refresh}
+          >
+            <p>Cancellation retires this tracking reference. The order stays packed.</p>
+          </Task>
+        </details>
+      )}
       {stage === 2 && (
         <Task
           label={

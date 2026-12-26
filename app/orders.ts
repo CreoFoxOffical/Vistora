@@ -42,6 +42,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS zones(prefix TEXT PRIMARY KEY,standard INTEGER,threshold INTEGER,express INTEGER,days INTEGER,enabled INTEGER);
  CREATE TABLE IF NOT EXISTS merchants(email TEXT PRIMARY KEY,shop TEXT,contact TEXT,pickup TEXT,pin TEXT,registration TEXT,state TEXT,note TEXT,updated TEXT);
  CREATE TABLE IF NOT EXISTS courierMessages(eventId TEXT PRIMARY KEY,reference TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS retiredPickups(reference TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS logistics(orderId TEXT,seller TEXT,reference TEXT UNIQUE,slot TEXT,weight INTEGER,carrier TEXT,step TEXT,updated TEXT,PRIMARY KEY(orderId,seller));
  CREATE TABLE IF NOT EXISTS scans(id INTEGER PRIMARY KEY,orderId TEXT,seller TEXT,label TEXT,created TEXT);
  CREATE TABLE IF NOT EXISTS resolutions(orderId TEXT,sku INTEGER,kind TEXT,slot TEXT DEFAULT '',progress TEXT DEFAULT '',reference TEXT DEFAULT '',PRIMARY KEY(orderId,sku));
@@ -773,7 +774,9 @@ function moveParcel(
     if (
       stage === 1 &&
       !booking &&
-      db().prepare("SELECT 1 FROM logistics WHERE reference=?").get(reference)
+      db()
+        .prepare("SELECT 1 FROM logistics WHERE reference=? UNION ALL SELECT 1 FROM retiredPickups WHERE reference=?")
+        .get(reference, reference)
     )
       return false;
     if (stage === 1 && booking && booking.reference !== reference) return false;
@@ -2230,6 +2233,38 @@ export async function bookPickup(id: string, slot: string, weight: number) {
     return true;
   });
 }
+export async function changePickup(
+  id: string,
+  reference: string,
+  slot: string | null,
+) {
+  const seller = await sellerEmail();
+  if (!seller || typeof id !== "string" || typeof reference !== "string")
+    return false;
+  if (slot !== null && !validSlot(slot)) return false;
+  return transaction(() => {
+    const booking = db()
+      .prepare(
+        `SELECT slot FROM logistics l JOIN fulfillment USING(orderId,seller)
+ JOIN orders o ON l.orderId=o.id
+ WHERE l.orderId=? AND seller=? AND reference=? AND stage=1
+ AND step='Pickup booked' AND weight>0 AND json_extract(o.summary,'$.cancelledAt') IS NULL`,
+      )
+      .get(id, seller, reference);
+    if (!booking || booking.slot === slot) return false;
+    if (slot === null) {
+      db().prepare("INSERT INTO retiredPickups VALUES(?)").run(reference);
+      db().prepare("DELETE FROM logistics WHERE reference=?").run(reference);
+      scan(id, seller, "Pickup cancelled for " + booking.slot);
+    } else {
+      db().prepare("UPDATE logistics SET slot=?,updated=? WHERE reference=?")
+        .run(slot, stamp(), reference);
+      scan(id, seller, "Pickup rescheduled for " + slot);
+    }
+    return true;
+  });
+}
+
 function validSlot(value: string) {
   if (
     typeof value !== "string" ||

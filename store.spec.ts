@@ -440,7 +440,22 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await page.getByLabel("Package weight in grams").fill("400");
   await page.getByText("Book demo pickup").click();
   await expect(page.getByText(/Courier status: Pickup booked/)).toBeVisible();
+  const original = await page.getByLabel("Tracking reference").inputValue();
+  await page.getByText("Manage pickup").click();
+  const windowSelect = page.locator('select[name="slot"]');
+  await windowSelect.selectOption({ index: 3 });
+  const revised = await windowSelect.inputValue();
+  await page.getByText("Reschedule pickup", { exact: true }).click();
+  await expect(page.getByText("Demo pickup " + revised, { exact: false })).toBeVisible();
+  await expect(page.getByLabel("Tracking reference")).toHaveValue(original);
+  await page.getByText("Cancel pickup", { exact: true }).click();
+  await expect(page.getByLabel("Tracking reference")).toHaveValue("");
+  await page.getByText("Schedule demo pickup").click();
+  await page.getByLabel("Package weight in grams").fill("400");
+  await page.getByText("Book demo pickup").click();
+  await expect(page.getByText(/Courier status: Pickup booked/)).toBeVisible();
   const tracking = await page.getByLabel("Tracking reference").inputValue();
+  expect(tracking).not.toBe(original);
   expect(tracking).toMatch(/^VS-/);
 
   await page.getByText("Mark shipped").click();
