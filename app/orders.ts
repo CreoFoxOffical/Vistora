@@ -710,6 +710,7 @@ function fulfillmentOrders(seller: string, id = "") {
       date: string;
       stage: number;
       logistics: ReturnType<typeof parcel>;
+      scans: ReturnType<typeof parcelEvents>;
       tracking: string;
       items: string[];
       lines: { sku: number; request: ReturnInfo | null }[];
@@ -720,11 +721,13 @@ function fulfillmentOrders(seller: string, id = "") {
     const id = String(row.orderId);
     const receipt: Receipt = JSON.parse(String(row.summary));
     const stage = receipt.cancelledAt ? -1 : Number(row.stage);
+    const logistics = groups.has(id) ? null : parcel(id, seller);
     const shipment = groups.get(id) ?? {
       id,
       date: receipt.date,
       stage,
-      logistics: parcel(id, seller),
+      logistics,
+      scans: logistics?.events ?? parcelEvents(id, seller),
       tracking: String(row.tracking),
       items: [],
       lines: [],
@@ -2187,26 +2190,30 @@ function scan(id: string, seller: string, label: string) {
     .prepare("INSERT INTO scans(orderId,seller,label,created) VALUES(?,?,?,?)")
     .run(id, seller, label, stamp());
 }
-function parcel(id: string, seller: string) {
-  const row = db()
-    .prepare("SELECT * FROM logistics WHERE orderId=? AND seller=?")
-    .get(id, seller);
-  if (!row) return null;
+function parcelEvents(id: string, seller: string) {
   const events = db()
     .prepare(
       "SELECT label,created FROM scans WHERE orderId=? AND seller=? ORDER BY id",
     )
     .all(id, seller);
+  return events.map((row) => ({
+    label: String(row.label),
+    at: String(row.created),
+  }));
+}
+
+function parcel(id: string, seller: string) {
+  const row = db()
+    .prepare("SELECT * FROM logistics WHERE orderId=? AND seller=?")
+    .get(id, seller);
+  if (!row) return null;
   return {
     carrier: String(row.carrier),
     reference: String(row.reference),
     slot: String(row.slot),
     step: String(row.step),
     weight: Number(row.weight),
-    events: events.map((r) => ({
-      label: String(r.label),
-      at: String(r.created),
-    })),
+    events: parcelEvents(id, seller),
   };
 }
 export async function bookPickup(id: string, slot: string, weight: number) {
@@ -2229,7 +2236,7 @@ export async function bookPickup(id: string, slot: string, weight: number) {
       )
       .run(ref, slot, weight, stamp(), id, seller);
     if (!result.changes) return false;
-    scan(id, seller, "Pickup booked for " + slot);
+    scan(id, seller, "Pickup booked for " + slot + " · " + ref);
     return true;
   });
 }
@@ -2255,7 +2262,7 @@ export async function changePickup(
     if (slot === null) {
       db().prepare("INSERT INTO retiredPickups VALUES(?)").run(reference);
       db().prepare("DELETE FROM logistics WHERE reference=?").run(reference);
-      scan(id, seller, "Pickup cancelled for " + booking.slot);
+      scan(id, seller, "Pickup cancelled for " + booking.slot + " · " + reference);
     } else {
       db().prepare("UPDATE logistics SET slot=?,updated=? WHERE reference=?")
         .run(slot, stamp(), reference);

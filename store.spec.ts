@@ -450,12 +450,24 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(page.getByLabel("Tracking reference")).toHaveValue(original);
   await page.getByText("Cancel pickup", { exact: true }).click();
   await expect(page.getByLabel("Tracking reference")).toHaveValue("");
+  const history = page.locator("details").filter({
+    has: page.getByText("Shipment history", { exact: true }),
+  });
+  await history.locator("summary").click();
+  await expect(history.locator("li")).toHaveCount(3);
+  await expect(history.locator("li").nth(1)).toContainText(revised);
+  await expect(history.locator("li").last()).toContainText(
+    new RegExp("Pickup cancelled.*" + original),
+  );
   await page.getByText("Schedule demo pickup").click();
   await page.getByLabel("Package weight in grams").fill("400");
   await page.getByText("Book demo pickup").click();
   await expect(page.getByText(/Courier status: Pickup booked/)).toBeVisible();
   const tracking = await page.getByLabel("Tracking reference").inputValue();
   expect(tracking).not.toBe(original);
+  await expect(history.locator("li")).toHaveCount(4);
+  await expect(history.locator("li").last()).toContainText(tracking);
+  await history.locator("summary").click();
   expect(tracking).toMatch(/^VS-/);
 
   await page.getByText("Mark shipped").click();
