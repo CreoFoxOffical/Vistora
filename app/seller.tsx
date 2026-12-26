@@ -424,7 +424,9 @@ function NewListing({ reload }: { reload: () => Promise<void> }) {
     <>
       {entries.map((row) => (
         <div key={row.id} className="border-t py-2">
-          <b>{row.name}</b>
+          <b>
+            {row.name} {row.variant}
+          </b>
           <p>{row.status}</p>
           {row.note && (
             <>
@@ -472,6 +474,20 @@ function NewListing({ reload }: { reload: () => Promise<void> }) {
               maxLength={90}
             />
           </label>
+          <label>
+            Variant (optional)
+            <input
+              name="variant"
+              maxLength={40}
+              defaultValue={draft?.variant}
+              placeholder="e.g. Blue, size M"
+            />
+          </label>
+          <small>
+            Use the same product name and category for each option. Submit each
+            with its own photo, price and stock. Keep the combined name and
+            option within 90 characters.
+          </small>
           <label>
             Product category
             <select

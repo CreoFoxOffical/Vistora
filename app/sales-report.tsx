@@ -93,6 +93,23 @@ export function SalesReport() {
               <dt>Received returns</dt>
               <dd>{money(report.returns)}</dd>
             </div>
+            {report.orders > 0 && (
+              <>
+                <div className="flex justify-between">
+                  <dt>Average gross order</dt>
+                  <dd>{money(Math.round(report.gross / report.orders))}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt>Unit return rate</dt>
+                  <dd>
+                    {((100 * report.unitsReturned) / report.unitsSold).toFixed(
+                      1,
+                    )}
+                    % ({report.unitsReturned} of {report.unitsSold})
+                  </dd>
+                </div>
+              </>
+            )}
           </dl>
           {report.lines.length ? (
             <table className="w-full text-right text-sm">

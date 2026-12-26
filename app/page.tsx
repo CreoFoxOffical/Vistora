@@ -100,7 +100,7 @@ export default function Store() {
   const dialog = useRef<HTMLDialogElement>(null);
   const listing = useRef<HTMLElement>(null);
   const [products, setProducts] = useState(() =>
-    initialProducts.map((p) => ({ ...p, stock: 99 })),
+    initialProducts.map((p) => ({ ...p, stock: 99, family: "", option: "" })),
   );
   const [zones, setZones] = useState<
     Awaited<ReturnType<typeof storefront>>["zones"]
@@ -296,6 +296,16 @@ export default function Store() {
   }
   const [label, title, subtitle, category, photo] = slides[slide];
   const product = products[active];
+  const options = product.family
+    ? products
+        .map((item, id) => ({ ...item, id }))
+        .filter(
+          (item) =>
+            item.family === product.family &&
+            !("restricted" in item && item.restricted),
+        )
+    : [];
+  const terms = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const count = Object.values(bag).reduce((sum, n) => sum + n, 0);
   const results = products
     .map((p, id) => ({ ...p, id }))
@@ -306,15 +316,28 @@ export default function Store() {
         !matchesFilters(p, filters)
       )
         return false;
-      if (query.trim())
-        return (p.name + " " + p.category)
-          .toLowerCase()
-          .includes(query.trim().toLowerCase());
+      if (query.trim()) {
+        const title = (p.name + " " + p.category).toLowerCase();
+        const details = p.description.toLowerCase();
+        return (
+          terms.length > 0 &&
+          terms.every(
+            (term) =>
+              title.includes(term) ||
+              (term.length >= 3 && details.includes(term)),
+          )
+        );
+      }
       if (section === "Trending now") return p.id < 4;
       if (section === "Recently viewed") return recent.includes(p.id);
       if (section === "Wishlist") return saved.includes(p.id);
       return section === categories[0] || section === p.category;
     });
+  if (terms.length && sort === "Featured") {
+    const score = (name: string) =>
+      terms.filter((term) => name.toLowerCase().includes(term)).length;
+    results.sort((a, b) => score(b.name) - score(a.name));
+  }
   if (section === "Recently viewed" && !query.trim() && sort === "Featured")
     results.sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id));
   if (sort === "Lowest price") results.sort((a, b) => a.price - b.price);
@@ -833,6 +856,31 @@ export default function Store() {
                     />
                   )}
                 </div>
+              )}
+              {options.length > 1 && (
+                <label className="block my-3">
+                  Choose option
+                  <select
+                    className="block w-full border rounded-lg p-2"
+                    value={active}
+                    onChange={(e) => {
+                      const sku = Number(e.target.value);
+                      const url = new URL(location.href);
+                      url.searchParams.set("product", String(sku));
+                      window.history.pushState(null, "", url);
+                      setActive(sku);
+                      historyAction("view", sku);
+                      setCopyMessage("");
+                    }}
+                  >
+                    {options.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.option} · {money(item.price)}{" "}
+                        {item.stock ? "" : "(Sold out)"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
               <p>{product.description}</p>
               <p>{product.stock} available</p>

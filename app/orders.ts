@@ -55,6 +55,7 @@ function db() {
  CREATE TABLE IF NOT EXISTS supportMessages(id INTEGER PRIMARY KEY,orderId TEXT NOT NULL,author TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,closed INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS supportByOrder ON supportMessages(orderId,id);
  CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY,seller TEXT,name TEXT,category TEXT,description TEXT,image BLOB,price INTEGER,stock INTEGER,status TEXT DEFAULT 'Pending',note TEXT DEFAULT '');
+ CREATE TABLE IF NOT EXISTS variants(submission INTEGER PRIMARY KEY,base TEXT NOT NULL,label TEXT NOT NULL,sku INTEGER UNIQUE);
  CREATE TABLE IF NOT EXISTS listings(sku INTEGER PRIMARY KEY,seller TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,description TEXT NOT NULL,image BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS thresholds(seller TEXT,sku INTEGER,level INTEGER NOT NULL,PRIMARY KEY(seller,sku));
  CREATE TABLE IF NOT EXISTS offers(seller TEXT,sku INTEGER,price INTEGER,stock INTEGER,PRIMARY KEY(seller,sku));
@@ -1014,11 +1015,15 @@ export async function productReviews(
 
 function catalogItems() {
   const listings = db()
-    .prepare("SELECT name,description,category FROM listings ORDER BY sku")
+    .prepare(
+      "SELECT name,description,category,label,min(sku) OVER (PARTITION BY seller,category,base COLLATE NOCASE) AS family FROM listings LEFT JOIN variants USING(sku) ORDER BY sku",
+    )
     .all();
   return [
-    ...products,
+    ...products.map((product) => ({ ...product, family: "", option: "" })),
     ...listings.map((row) => ({
+      family: row.label ? String(row.family) : "",
+      option: String(row.label ?? ""),
       name: String(row.name),
       description: String(row.description),
       category: String(row.category),
@@ -1037,7 +1042,10 @@ export async function listingPhoto(id: number) {
 export async function createListing(form: FormData) {
   const seller = await sellerEmail();
   if (!seller) throw Error("Seller access required");
-  const name = String(form.get("name") ?? "").trim();
+  const base = String(form.get("name") ?? "").trim();
+  const label = String(form.get("variant") ?? "").trim();
+  if (!base || label.length > 40) return "Check the product name and option.";
+  const name = label ? base + " · " + label : base;
   const category = String(form.get("category") ?? "");
   const description = String(form.get("description") ?? "").trim();
   const price = Number(form.get("price"));
@@ -1079,21 +1087,58 @@ export async function createListing(form: FormData) {
     return "Unable to read this image.";
   }
 
-  const revision = Number(form.get("revision"));
-  if (revision) {
-    const result = db()
-      .prepare(
-        "UPDATE submissions SET id=(SELECT max(id)+1 FROM submissions),name=?,category=?,description=?,image=?,price=?,stock=?,status='Pending',note='' WHERE id=? AND seller=? AND status='Needs changes'",
-      )
-      .run(name, category, description, photo, price, stock, revision, seller);
-    return result.changes ? "" : "Refresh your submissions before editing.";
-  }
-  db()
-    .prepare(
-      "INSERT INTO submissions(seller,name,category,description,image,price,stock) VALUES (?,?,?,?,?,?,?)",
-    )
-    .run(seller, name, category, description, photo, price, stock);
-  return "";
+  return transaction(() => {
+    const revision = Number(form.get("revision"));
+    if (
+      label &&
+      db()
+        .prepare(
+          "SELECT 1 FROM submissions WHERE seller=? AND category=? AND name=? COLLATE NOCASE AND status IN ('Pending','Published')",
+        )
+        .get(seller, category, name)
+    ) {
+      return "This option is already listed or awaiting review.";
+    }
+    let submission;
+    if (revision) {
+      submission = Number(
+        db()
+          .prepare("SELECT coalesce(max(id),0)+1 AS next FROM submissions")
+          .get()!.next,
+      );
+      const result = db()
+        .prepare(
+          "UPDATE submissions SET id=?,name=?,category=?,description=?,image=?,price=?,stock=?,status='Pending',note='' WHERE id=? AND seller=? AND status='Needs changes'",
+        )
+        .run(
+          submission,
+          name,
+          category,
+          description,
+          photo,
+          price,
+          stock,
+          revision,
+          seller,
+        );
+      if (!result.changes) return "Refresh your submissions before editing.";
+      db().prepare("DELETE FROM variants WHERE submission=?").run(revision);
+    } else {
+      submission = Number(
+        db()
+          .prepare(
+            "INSERT INTO submissions(seller,name,category,description,image,price,stock) VALUES (?,?,?,?,?,?,?)",
+          )
+          .run(seller, name, category, description, photo, price, stock)
+          .lastInsertRowid,
+      );
+    }
+    if (label)
+      db()
+        .prepare("INSERT INTO variants(submission,base,label) VALUES(?,?,?)")
+        .run(submission, base, label);
+    return "";
+  });
 }
 
 export async function mySubmissions() {
@@ -1101,11 +1146,12 @@ export async function mySubmissions() {
   if (!seller) throw Error("Seller access required");
   return db()
     .prepare(
-      "SELECT id,name,category,description,price,stock,status,note FROM submissions WHERE seller=? AND status!='Published' ORDER BY id DESC",
+      "SELECT id,coalesce(base,name) AS name,label,category,description,price,stock,status,note FROM submissions LEFT JOIN variants ON submission=id WHERE seller=? AND status!='Published' ORDER BY id DESC",
     )
     .all(seller)
     .map((row) => ({
       id: Number(row.id),
+      variant: String(row.label ?? ""),
       name: String(row.name),
       category: String(row.category),
       description: String(row.description),
@@ -1178,6 +1224,7 @@ export async function moderateListing(
       );
     if (approve) {
       const sku = catalogItems().length;
+      db().prepare("UPDATE variants SET sku=? WHERE submission=?").run(sku, id);
       db()
         .prepare("INSERT INTO listings VALUES (?,?,?,?,?,?)")
         .run(
@@ -1449,6 +1496,11 @@ export async function salesReport(days: number) {
     lines.set(sku, line);
   }
   return {
+    unitsSold: [...lines.values()].reduce((sum, line) => sum + line.units, 0),
+    unitsReturned: [...lines.values()].reduce(
+      (sum, line) => sum + line.returned,
+      0,
+    ),
     orders: orders.size,
     cancelled: cancelled.size,
     gross,
@@ -2362,6 +2414,20 @@ export async function operations() {
   let gmv = 0,
     repeat = 0,
     cancelled = 0;
+  const activity = new Map<string, { recent: number; cancelled: number }>();
+  const since = Date.now() - 24 * 60 * 60 * 1000;
+  for (const order of store
+    .prepare(
+      "SELECT guest, json_extract(summary,'$.date') AS placed, json_extract(summary,'$.cancelledAt') AS cancelled FROM orders WHERE guest LIKE 'customer:%'",
+    )
+    .all()) {
+    if (!(Date.parse(String(order.placed)) >= since)) continue;
+    const email = String(order.guest).slice("customer:".length);
+    const counts = activity.get(email) ?? { recent: 0, cancelled: 0 };
+    counts.recent++;
+    if (order.cancelled) counts.cancelled++;
+    activity.set(email, counts);
+  }
   const customers = store
     .prepare(
       "SELECT c.email,verifiedAt,reason FROM customers c LEFT JOIN verified USING(email) LEFT JOIN restrictions USING(email) ORDER BY c.rowid DESC",
@@ -2476,6 +2542,7 @@ export async function operations() {
       };
     }),
     customers: customers.map((r) => ({
+      activity: activity.get(String(r.email)) ?? { recent: 0, cancelled: 0 },
       email: String(r.email),
       verified: Boolean(r.verifiedAt),
       reason: String(r.reason ?? ""),

@@ -239,6 +239,18 @@ export function Operations() {
                     <p>
                       {r.verified ? "Verified" : "Unverified"} {r.reason}
                     </p>
+                    <p>
+                      Last 24 hours · {r.activity.recent} orders ·{" "}
+                      {r.activity.cancelled} cancelled
+                    </p>
+                    {(r.activity.recent >= 10 || r.activity.cancelled >= 3) && (
+                      <p className="text-amber-800 font-medium">
+                        Review activity ·{" "}
+                        {r.activity.cancelled >= 3
+                          ? "Repeated cancellations"
+                          : "High order volume"}
+                      </p>
+                    )}
                     {controls("access", { email: r.email }, [
                       r.reason ? "Restore" : "Restrict",
                     ])}

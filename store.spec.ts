@@ -115,6 +115,10 @@ test("guest shopping", async ({ page, browser }) => {
 });
 test("desktop discovery and wishlist", async ({ page }) => {
   await page.goto("/");
+  await page.getByLabel("Search products").fill("bedside ceramic");
+  await expect(page.locator("article .card")).toContainText(
+    "Ceramic Table Lamp",
+  );
   await page.getByLabel("Search products").fill("lamp");
   await expect(page.locator("article")).toHaveCount(1);
   await page.getByLabel("Save Ceramic Table Lamp").click();
@@ -252,6 +256,7 @@ test("account bag survives sign out", async ({ page }) => {
   await expect(page.getByLabel("Saved addresses")).toHaveCount(0);
 });
 test("seller offer reaches buyers", async ({ page, browser }) => {
+  test.setTimeout(120000);
   await page.goto("/");
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByText("Create account").click();
@@ -842,6 +847,38 @@ test("seller offer reaches buyers", async ({ page, browser }) => {
   await expect(admin.getByText("Listing published.")).toBeVisible();
   await admin.getByText("Recent decisions").click();
   await expect(admin.getByText(/moderator@example.com/)).toHaveCount(2);
+  for (const variant of ["Blue", "Red"]) {
+    if (!(await form.isVisible()))
+      await page.getByText("Add product", { exact: true }).click();
+    await form.getByLabel("Product name").fill("Pocket Timer");
+    await form.getByLabel("Variant (optional)").fill(variant);
+    await form.getByLabel("Description").fill("Pocket sized timer");
+    await form.getByLabel("Product photo").setInputFiles("public/0.webp");
+    await form
+      .getByLabel("Unit price")
+      .fill(variant === "Blue" ? "510" : "620");
+    await form.getByLabel("Opening stock").fill("3");
+    await form.getByText("Submit for review").click();
+    await expect(
+      page.getByText(new RegExp("Pocket Timer.*" + variant)),
+    ).toBeVisible();
+    await admin.getByText("Refresh queue").click();
+    await expect(
+      admin.getByRole("heading", {
+        name: new RegExp("Pocket Timer.*" + variant),
+      }),
+    ).toBeVisible();
+    await admin.getByText("Approve listing").click();
+    await expect(admin.getByText("Approve listing")).toHaveCount(0);
+  }
+  await buyer.reload();
+  await buyer.getByLabel("Search products").fill("Blue Pocket");
+  await buyer.locator("article .card").click();
+  await buyer.getByLabel("Choose option").selectOption({ index: 1 });
+  await expect(buyer.getByRole("dialog").locator("h3").first()).toContainText(
+    /Red.*620/,
+  );
+  await buyer.keyboard.press("Escape");
   execFileSync(process.execPath, ["reviewer.mjs", "revoke", reviewer], {
     env: { ...process.env, VISTORA_TEST: "1" },
   });
